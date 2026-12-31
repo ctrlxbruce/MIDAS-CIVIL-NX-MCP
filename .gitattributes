@@ -1,0 +1,4 @@
+* text=auto
+*.bat text eol=crlf
+mct_template.txt -text
+*.xlsx binary

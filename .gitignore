@@ -1,0 +1,16 @@
+.venv/
+work/
+__pycache__/
+*.pyc
+.mcp.json
+codex_config.toml
+PSC Section Optimizer/MCT/
+~$*
+*.lock
+.env
+codes/
+library/
+*.pdf
+*.ocr.json
+*.db
+*.db.new
