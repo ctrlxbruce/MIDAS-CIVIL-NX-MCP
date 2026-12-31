@@ -729,10 +729,9 @@
 ; NAME=NAME, KIND, ACTIVE, bES, iTYPE, DESC, iSERV-TYPE, nLCOMTYPE, nSEISTYPE, LcomFactor ; line 1
 ;      ANAL1, LCNAME1, FACT1, ...                                                         ; from line 2
    NAME=LL-NORM, CONC, STRENGTH, 0, 1, , 0, 0, 0, 1
-        MV, CA L, 1, MV, CA R, 1, MV, 70R L, 1
-        MV, 70R R, 1
+        MV, CA L, 1, MV, CA R, 1, MV, 70R L, 1, MV, 70R R, 1
    NAME=LL-SV, CONC, STRENGTH, 0, 1, , 0, 0, 0, 1
-        MV, SV L, 1
+        MV, SV L, 1, MV, SV R, 1
    NAME=BRK-P, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
         ST, Braking, 1
    NAME=BRK-N, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
@@ -746,31 +745,15 @@
    NAME=TEMP, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
         CBC, TEMP-U, 1, CBC, TEMP-G, 1
    NAME=WIND-P, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Long. Wind with LL (Str.), 1, ST, Trans. Wind with LL (Str.), 1, ST, Uplift Wind with LL (Str.), 1
-        ST, Longitudnal Wind Load (LL), 1, ST, Transverse Wind Load (LL), 1
+        ST, Longitudnal Wind Load (Str.), 1, ST, Transverse Wind Load (Str.), 1
+        ST, Uplift Wind Load (Str.), 1, ST, Longitudnal Wind Load (LL), 1
+        ST, Transverse Wind Load (LL), 1
    NAME=WIND-N, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Long. Wind with LL (Str.), -1, ST, Trans. Wind with LL (Str.), -1, ST, Uplift Wind with LL (Str.), 1
-        ST, Longitudnal Wind Load (LL), -1, ST, Transverse Wind Load (LL), -1
-   NAME=WIND-PD, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Long. Wind with LL (Str.), 1, ST, Trans. Wind with LL (Str.), 1, ST, Uplift Wind with LL (Str.), -1
-        ST, Longitudnal Wind Load (LL), 1, ST, Transverse Wind Load (LL), 1
-   NAME=WIND-ND, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Long. Wind with LL (Str.), -1, ST, Trans. Wind with LL (Str.), -1, ST, Uplift Wind with LL (Str.), -1
+        ST, Longitudnal Wind Load (Str.), -1
+        ST, Transverse Wind Load (Str.), -1, ST, Uplift Wind Load (Str.), 1
         ST, Longitudnal Wind Load (LL), -1, ST, Transverse Wind Load (LL), -1
    NAME=WIND, CONC, STRENGTH, 0, 1, , 0, 0, 0, 1
-        CBC, WIND-P, 1, CBC, WIND-N, 1, CBC, WIND-PD, 1
-        CBC, WIND-ND, 1
-   NAME=WIND0-P, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Longitudnal Wind Load (Str.), 1, ST, Transverse Wind Load (Str.), 1, ST, Uplift Wind Load (Str.), 1
-   NAME=WIND0-N, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Longitudnal Wind Load (Str.), -1, ST, Transverse Wind Load (Str.), -1, ST, Uplift Wind Load (Str.), 1
-   NAME=WIND0-PD, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Longitudnal Wind Load (Str.), 1, ST, Transverse Wind Load (Str.), 1, ST, Uplift Wind Load (Str.), -1
-   NAME=WIND0-ND, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Longitudnal Wind Load (Str.), -1, ST, Transverse Wind Load (Str.), -1, ST, Uplift Wind Load (Str.), -1
-   NAME=WIND0, CONC, STRENGTH, 0, 1, , 0, 0, 0, 1
-        CBC, WIND0-P, 1, CBC, WIND0-N, 1, CBC, WIND0-PD, 1
-        CBC, WIND0-ND, 1
+        CBC, WIND-P, 1, CBC, WIND-N, 1
    NAME=EQL1, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
         RS, EQ-L, 1, RS, EQ-T, 0.3, RS, EQ-V, 0.3
    NAME=EQL2, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
@@ -820,169 +803,175 @@
    NAME=EQV8, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
         RS, EQ-L, -0.3, RS, EQ-T, -0.3, RS, EQ-V, -1
    NAME=EQ, CONC, STRENGTH, 0, 1, , 0, 0, 0, 1
-        CBC, EQL1, 1, CBC, EQL2, 1, CBC, EQL3, 1
-        CBC, EQL4, 1, CBC, EQL5, 1, CBC, EQL6, 1
-        CBC, EQL7, 1, CBC, EQL8, 1, CBC, EQT1, 1
-        CBC, EQT2, 1, CBC, EQT3, 1, CBC, EQT4, 1
-        CBC, EQT5, 1, CBC, EQT6, 1, CBC, EQT7, 1
-        CBC, EQT8, 1, CBC, EQV1, 1, CBC, EQV2, 1
-        CBC, EQV3, 1, CBC, EQV4, 1, CBC, EQV5, 1
-        CBC, EQV6, 1, CBC, EQV7, 1, CBC, EQV8, 1
-   NAME=U1-LL-TEMP, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1.35, ST, WET CONC., 1.35, ST, SIDL CB.1, 1.35
-        ST, SIDL WC.1, 1.75, CBC, LL-NORM, 1.5, CBC, BRK, 1.5
-        CBC, TEMP, 0.9
-   NAME=U2-LL-WIND, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1.35, ST, WET CONC., 1.35, ST, SIDL CB.1, 1.35
-        ST, SIDL WC.1, 1.75, CBC, LL-NORM, 1.5, CBC, BRK, 1.5
-        CBC, WIND, 0.9
+        CBC, EQL1, 1, CBC, EQL2, 1, CBC, EQL3, 1, CBC, EQL4, 1, CBC, EQL5, 1
+        CBC, EQL6, 1, CBC, EQL7, 1, CBC, EQL8, 1, CBC, EQT1, 1, CBC, EQT2, 1
+        CBC, EQT3, 1, CBC, EQT4, 1, CBC, EQT5, 1, CBC, EQT6, 1, CBC, EQT7, 1
+        CBC, EQT8, 1, CBC, EQV1, 1, CBC, EQV2, 1, CBC, EQV3, 1, CBC, EQV4, 1
+        CBC, EQV5, 1, CBC, EQV6, 1, CBC, EQV7, 1, CBC, EQV8, 1
+   NAME=U1-LL, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
+        CS, DL, 1.35, CS, Erection Load 2, 1.35, CS, Dead Load, 1.35
+        CS, Erection Load 3, 1.75, CS, Tendon Secondary, 1
+        CS, Creep Secondary, 1, CS, Shrinkage Secondary, 1, CBC, LL-NORM, 1.5
+        CBC, BRK, 1.5, CBC, TEMP, 0.9
+   NAME=U2-LL-W, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
+        CS, DL, 1.35, CS, Erection Load 2, 1.35, CS, Dead Load, 1.35
+        CS, Erection Load 3, 1.75, CS, Tendon Secondary, 1
+        CS, Creep Secondary, 1, CS, Shrinkage Secondary, 1, CBC, LL-NORM, 1.5
+        CBC, BRK, 1.5, CBC, WIND, 0.9
    NAME=U3-TEMP, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1.35, ST, WET CONC., 1.35, ST, SIDL CB.1, 1.35
-        ST, SIDL WC.1, 1.75, CBC, TEMP, 1.5, CBC, LL-NORM, 1.15
-        CBC, BRK, 1.15
+        CS, DL, 1.35, CS, Erection Load 2, 1.35, CS, Dead Load, 1.35
+        CS, Erection Load 3, 1.75, CS, Tendon Secondary, 1
+        CS, Creep Secondary, 1, CS, Shrinkage Secondary, 1, CBC, TEMP, 1.5
+        CBC, LL-NORM, 1.15, CBC, BRK, 1.15
    NAME=U4-WIND, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1.35, ST, WET CONC., 1.35, ST, SIDL CB.1, 1.35
-        ST, SIDL WC.1, 1.75, CBC, WIND, 1.5, CBC, LL-NORM, 1.15
-        CBC, BRK, 1.15
+        CS, DL, 1.35, CS, Erection Load 2, 1.35, CS, Dead Load, 1.35
+        CS, Erection Load 3, 1.75, CS, Tendon Secondary, 1
+        CS, Creep Secondary, 1, CS, Shrinkage Secondary, 1, CBC, WIND, 1.5
+        CBC, LL-NORM, 1.15, CBC, BRK, 1.15
    NAME=U5-SV, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1.35, ST, WET CONC., 1.35, ST, SIDL CB.1, 1.35
-        ST, SIDL WC.1, 1.75, CBC, LL-SV, 1.15, CBC, TEMP-U, 0.9
+        CS, DL, 1.35, CS, Erection Load 2, 1.35, CS, Dead Load, 1.35
+        CS, Erection Load 3, 1.75, CS, Tendon Secondary, 1
+        CS, Creep Secondary, 1, CS, Shrinkage Secondary, 1, CBC, LL-SV, 1.15
+        CBC, TEMP-U, 0.9
    NAME=U6-DL, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1.35, ST, WET CONC., 1.35, ST, SIDL CB.1, 1.35
-        ST, SIDL WC.1, 1.75
+        CS, DL, 1.35, CS, Erection Load 2, 1.35, CS, Dead Load, 1.35
+        CS, Erection Load 3, 1.75, CS, Tendon Secondary, 1
+        CS, Creep Secondary, 1, CS, Shrinkage Secondary, 1
    NAME=U7-EQ, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1.35, ST, WET CONC., 1.35, ST, SIDL CB.1, 1.35
-        ST, SIDL WC.1, 1.75, CBC, EQ, 1.5, CBC, LL-NORM, 0.2
-        CBC, BRK, 0.2, CBC, TEMP, 0.5
-   NAME=U8-LL-MIN, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1, CBC, LL-NORM, 1.5, CBC, BRK, 1.5
-        CBC, TEMP, 0.9
-   NAME=U9-WIND-MIN, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1, CBC, WIND0, 1.5
-   NAME=U10-EQ-MIN, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1, CBC, EQ, 1.5, CBC, TEMP, 0.5
-   NAME=U11-WIND-NOLL, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1.35, ST, WET CONC., 1.35, ST, SIDL CB.1, 1.35
-        ST, SIDL WC.1, 1.75, CBC, WIND0, 1.5
-   NAME=R1-LL-TEMP-PMIN, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, LL-NORM, 1
-        CBC, BRK, 1, CBC, TEMP, 0.6
-   NAME=R1-LL-TEMP-PMAX, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, LL-NORM, 1
-        CBC, BRK, 1, CBC, TEMP, 0.6
-   NAME=R2-LL-WIND-PMIN, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, LL-NORM, 1
-        CBC, BRK, 1, CBC, WIND, 0.6
-   NAME=R2-LL-WIND-PMAX, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, LL-NORM, 1
-        CBC, BRK, 1, CBC, WIND, 0.6
+        CS, DL, 1.35, CS, Erection Load 2, 1.35, CS, Dead Load, 1.35
+        CS, Erection Load 3, 1.75, CS, Tendon Secondary, 1
+        CS, Creep Secondary, 1, CS, Shrinkage Secondary, 1, CBC, EQ, 1.5
+        CBC, LL-NORM, 0.2, CBC, BRK, 0.2, CBC, TEMP, 0.5
+   NAME=U8-EQ-MIN, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1, CS, Tendon Secondary, 1, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, EQ, 1.5
+   NAME=R1-LL-PMIN, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 0.9
+        CS, Tendon Secondary, 0.9, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, LL-NORM, 1, CBC, BRK, 1
+        CBC, TEMP, 0.6
+   NAME=R2-LL-W-PMIN, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 0.9
+        CS, Tendon Secondary, 0.9, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, LL-NORM, 1, CBC, BRK, 1
+        CBC, WIND, 0.6
    NAME=R3-TEMP-PMIN, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, TEMP, 1
-        CBC, LL-NORM, 0.75, CBC, BRK, 0.75
-   NAME=R3-TEMP-PMAX, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, TEMP, 1
-        CBC, LL-NORM, 0.75, CBC, BRK, 0.75
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 0.9
+        CS, Tendon Secondary, 0.9, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, TEMP, 1, CBC, LL-NORM, 0.75
+        CBC, BRK, 0.75
    NAME=R4-WIND-PMIN, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, WIND, 1
-        CBC, LL-NORM, 0.75, CBC, BRK, 0.75
-   NAME=R4-WIND-PMAX, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, WIND, 1
-        CBC, LL-NORM, 0.75, CBC, BRK, 0.75
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 0.9
+        CS, Tendon Secondary, 0.9, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, WIND, 1, CBC, LL-NORM, 0.75
+        CBC, BRK, 0.75
    NAME=R5-SV-PMIN, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, LL-SV, 1
-        CBC, TEMP-U, 0.6
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 0.9
+        CS, Tendon Secondary, 0.9, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, LL-SV, 1, CBC, TEMP-U, 0.6
+   NAME=R1-LL-PMAX, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 1.1
+        CS, Tendon Secondary, 1.1, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, LL-NORM, 1, CBC, BRK, 1
+        CBC, TEMP, 0.6
+   NAME=R2-LL-W-PMAX, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 1.1
+        CS, Tendon Secondary, 1.1, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, LL-NORM, 1, CBC, BRK, 1
+        CBC, WIND, 0.6
+   NAME=R3-TEMP-PMAX, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 1.1
+        CS, Tendon Secondary, 1.1, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, TEMP, 1, CBC, LL-NORM, 0.75
+        CBC, BRK, 0.75
+   NAME=R4-WIND-PMAX, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 1.1
+        CS, Tendon Secondary, 1.1, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, WIND, 1, CBC, LL-NORM, 0.75
+        CBC, BRK, 0.75
    NAME=R5-SV-PMAX, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, LL-SV, 1
-        CBC, TEMP-U, 0.6
-   NAME=R6-WIND-NOLL-PMIN, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, WIND0, 1
-   NAME=R6-WIND-NOLL-PMAX, CONC, SERVICE, 0, 0, , 0, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, WIND0, 1
-   NAME=F1-LL-TEMP-PMIN, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, LL-NORM, 0.75
-        CBC, BRK, 0.75, CBC, TEMP, 0.5
-   NAME=F1-LL-TEMP-PMAX, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, LL-NORM, 0.75
-        CBC, BRK, 0.75, CBC, TEMP, 0.5
-   NAME=F2-LL-WIND-PMIN, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, LL-NORM, 0.75
-        CBC, BRK, 0.75, CBC, WIND, 0.5
-   NAME=F2-LL-WIND-PMAX, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, LL-NORM, 0.75
-        CBC, BRK, 0.75, CBC, WIND, 0.5
-   NAME=F3-TEMP-PMIN, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, TEMP, 0.6
-        CBC, LL-NORM, 0.2, CBC, BRK, 0.2
-   NAME=F3-TEMP-PMAX, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, TEMP, 0.6
-        CBC, LL-NORM, 0.2, CBC, BRK, 0.2
-   NAME=F4-WIND-PMIN, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, WIND, 0.6
-        CBC, LL-NORM, 0.2, CBC, BRK, 0.2
-   NAME=F4-WIND-PMAX, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, WIND, 0.6
-        CBC, LL-NORM, 0.2, CBC, BRK, 0.2
-   NAME=F5-SV-PMIN, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, LL-SV, 0.75
-        CBC, TEMP-U, 0.5
-   NAME=F5-SV-PMAX, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, LL-SV, 0.75
-        CBC, TEMP-U, 0.5
-   NAME=F6-WIND-NOLL-PMIN, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, WIND0, 0.6
-   NAME=F6-WIND-NOLL-PMAX, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, WIND0, 0.6
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 1.1
+        CS, Tendon Secondary, 1.1, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, LL-SV, 1, CBC, TEMP-U, 0.6
+   NAME=F1-LL-PMIN, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 0.9
+        CS, Tendon Secondary, 0.9, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, LL-NORM, 0.75, CBC, BRK, 0.75
+        CBC, TEMP, 0.5
+   NAME=F2-TEMP-PMIN, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 0.9
+        CS, Tendon Secondary, 0.9, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, TEMP, 0.6, CBC, LL-NORM, 0.2
+        CBC, BRK, 0.2
+   NAME=F3-WIND-PMIN, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 0.9
+        CS, Tendon Secondary, 0.9, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, WIND, 0.6, CBC, LL-NORM, 0.2
+        CBC, BRK, 0.2
+   NAME=F4-SV-PMIN, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 0.9
+        CS, Tendon Secondary, 0.9, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, LL-SV, 0.75, CBC, TEMP-U, 0.5
+   NAME=F1-LL-PMAX, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 1.1
+        CS, Tendon Secondary, 1.1, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, LL-NORM, 0.75, CBC, BRK, 0.75
+        CBC, TEMP, 0.5
+   NAME=F2-TEMP-PMAX, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 1.1
+        CS, Tendon Secondary, 1.1, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, TEMP, 0.6, CBC, LL-NORM, 0.2
+        CBC, BRK, 0.2
+   NAME=F3-WIND-PMAX, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 1.1
+        CS, Tendon Secondary, 1.1, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, WIND, 0.6, CBC, LL-NORM, 0.2
+        CBC, BRK, 0.2
+   NAME=F4-SV-PMAX, CONC, SERVICE, 0, 0, , 2, 0, 0, 1
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 1.1
+        CS, Tendon Secondary, 1.1, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, LL-SV, 0.75, CBC, TEMP-U, 0.5
    NAME=QP-PMIN, CONC, SERVICE, 0, 0, , 1, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMIN, CBC, TEMP, 0.5
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 0.9
+        CS, Tendon Secondary, 0.9, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, TEMP, 0.5
    NAME=QP-PMAX, CONC, SERVICE, 0, 0, , 1, 0, 0, 1
-        ST, Self Weight, 1, ST, WET CONC., 1, ST, SIDL CB.1, 1
-        ST, SIDL WC.1, 1.2, ST, PREST.-LOAD.2, PMAX, CBC, TEMP, 0.5
+        CS, DL, 1, CS, Erection Load 2, 1, CS, Dead Load, 1
+        CS, Erection Load 3, 1.2, CS, Tendon Primary, 1.1
+        CS, Tendon Secondary, 1.1, CS, Creep Secondary, 1
+        CS, Shrinkage Secondary, 1, CBC, TEMP, 0.5
    NAME=ULS-ENV, CONC, STRENGTH, 0, 1, , 0, 0, 0, 1
-        CBC, U1-LL-TEMP, 1, CBC, U2-LL-WIND, 1, CBC, U3-TEMP, 1
-        CBC, U4-WIND, 1, CBC, U5-SV, 1, CBC, U6-DL, 1
-        CBC, U7-EQ, 1, CBC, U8-LL-MIN, 1, CBC, U9-WIND-MIN, 1
-        CBC, U10-EQ-MIN, 1
-        CBC, U11-WIND-NOLL, 1
+        CBC, U1-LL, 1, CBC, U2-LL-W, 1, CBC, U3-TEMP, 1, CBC, U4-WIND, 1
+        CBC, U5-SV, 1, CBC, U6-DL, 1, CBC, U7-EQ, 1, CBC, U8-EQ-MIN, 1
    NAME=SLS-RARE, CONC, SERVICE, 0, 1, , 0, 0, 0, 1
-        CBC, R1-LL-TEMP-PMIN, 1, CBC, R1-LL-TEMP-PMAX, 1, CBC, R2-LL-WIND-PMIN, 1
-        CBC, R2-LL-WIND-PMAX, 1, CBC, R3-TEMP-PMIN, 1, CBC, R3-TEMP-PMAX, 1
-        CBC, R4-WIND-PMIN, 1, CBC, R4-WIND-PMAX, 1, CBC, R5-SV-PMIN, 1
+        CBC, R1-LL-PMIN, 1, CBC, R2-LL-W-PMIN, 1, CBC, R3-TEMP-PMIN, 1
+        CBC, R4-WIND-PMIN, 1, CBC, R5-SV-PMIN, 1, CBC, R1-LL-PMAX, 1
+        CBC, R2-LL-W-PMAX, 1, CBC, R3-TEMP-PMAX, 1, CBC, R4-WIND-PMAX, 1
         CBC, R5-SV-PMAX, 1
-        CBC, R6-WIND-NOLL-PMIN, 1, CBC, R6-WIND-NOLL-PMAX, 1
    NAME=SLS-FREQ, CONC, SERVICE, 0, 1, , 2, 0, 0, 1
-        CBC, F1-LL-TEMP-PMIN, 1, CBC, F1-LL-TEMP-PMAX, 1, CBC, F2-LL-WIND-PMIN, 1
-        CBC, F2-LL-WIND-PMAX, 1, CBC, F3-TEMP-PMIN, 1, CBC, F3-TEMP-PMAX, 1
-        CBC, F4-WIND-PMIN, 1, CBC, F4-WIND-PMAX, 1, CBC, F5-SV-PMIN, 1
-        CBC, F5-SV-PMAX, 1
-        CBC, F6-WIND-NOLL-PMIN, 1, CBC, F6-WIND-NOLL-PMAX, 1
+        CBC, F1-LL-PMIN, 1, CBC, F2-TEMP-PMIN, 1, CBC, F3-WIND-PMIN, 1
+        CBC, F4-SV-PMIN, 1, CBC, F1-LL-PMAX, 1, CBC, F2-TEMP-PMAX, 1
+        CBC, F3-WIND-PMAX, 1, CBC, F4-SV-PMAX, 1
    NAME=SLS-QP, CONC, SERVICE, 0, 1, , 1, 0, 0, 1
         CBC, QP-PMIN, 1, CBC, QP-PMAX, 1
 
@@ -992,7 +981,7 @@
 ; bDEFAULT, SCHEME, CUSTOMMETHOD, ITERSTIFF, MAXQUASINEWTON, bFAILCONV, ...
 ; MAXITER, MAXBISECT, SMARTBISECT, bLINESEARCH, MAXLINESEARCH, LINESEARCHOPTION,LINESEARCHTOL, DIVER    ; ADVANCED,line 3
 ; STEP, LOADFACTOR, bSAVE                                                                               ; repeat LSTEPSIZE
-   YES, NO, NO, YES, NO, NO, YES, NO, 1
+   YES, NO, NO, YES, NO, NO, YES, YES, 1
    0, 1, 1, YES, 0.001, NO, 0.001, NO, 1e-06
    NO, 1, 1, 1, 0, NO, 50, 0, NO, YES, 1, 4, 0.5, 3, 0
 

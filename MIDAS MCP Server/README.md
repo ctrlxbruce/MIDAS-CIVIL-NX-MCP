@@ -165,7 +165,7 @@ Example: *"Make the 30 m PSC model, import it, run the analysis and compare the 
 
 ## Load combinations
 
-Combinations hold static load cases (ST), moving load, response spectrum and settlement only. Construction stage results (CS) and load cases of the type Construction Stage Load are refused. In a model with stages the permanent loads stand twice: as static cases with their own type (D, DC, DW, PS ...) for the combinations, and as cases of the type CS, last in the list and in their own load groups, for the stages.
+Combinations hold static load cases (ST), moving load, response spectrum and settlement only. Construction stage results (CS) and load cases of the type Construction Stage Load are refused. In a model with stages the permanent loads stand twice: as static cases with their own type (D, DC, DW, PS ...) for the combinations, and as cases of the type CS, last in the list and in their own load groups, for the stages. One exception: the `.mct` files of `psc_make_mct` take the permanent loads and the prestress from the stage results (CS), like the 30 m reference deck they follow.
 
 `midas_irc_combinations` reads the load cases of the open model and sorts them by load type and name. It first shows the groups and all combinations. After your yes it writes them and reads every value back. If MIDAS does not take one, all are put back as before.
 

@@ -1,17 +1,19 @@
 """Writes a MIDAS Civil NX .mct of the optimised PSC I-girder deck, for any span the optimiser can solve.
 python make_mct.py                     option chosen on Input (in_sel) of PSC_Section_Optimization.xlsx
 python make_mct.py --span 36           best section of the Other Spans search (searched now if it is not stored); also --n 3 --sv 1 --width 8.4 --set zone=5
-python make_mct.py --span 30 --girder 1800      the 1.8 m girder (24 to 32 m), cables chosen for the span
+python make_mct.py --span 30 --girder 1800      the 1.8 m girder and the cable layout of the reference 30 m model, strands chosen for the span
 python make_mct.py --span 40 --girder-only      no slab strips: girders and diaphragms only, wheel loads put on the girders by statics
+Stressing, stages, temperature and combinations are those of the reference model "30m span corrected.mct" (31-12-2026).
 Command formats are copied from a file that was imported in MIDAS Civil NX (mct_template.txt). Units kN, mm."""
 import argparse, json, math, os, re, sys
 from psc_engine import *
-from irc_loads import wind, temperature, gradient
+from irc_loads import wind, gradient
+import crack
 HERE = os.path.dirname(os.path.abspath(__file__)); TOP = os.path.dirname(HERE)
-G_ = 9806.0; NM = 58          # modes: *EIGEN-CTRL and every *SPLDCASE must agree
+G_ = 9806.0; NM = 150         # modes as in the reference model (58 gave only 84 % of the vertical mass); *EIGEN-CTRL and every *SPLDCASE must agree
 ZONE = {2: (.10, 0, 'II'), 3: (.16, 1, 'III'), 4: (.24, 2, 'IV'), 5: (.36, 3, 'V')}
 SOIL = {1: (.40, 1.00, .25, 0, 'I'), 2: (.55, 1.36, .34, 1, 'II'), 3: (.67, 1.67, .42, 2, 'III')}
-BAR = {10: 78.54, 12: 113.1, 16: 201.06}
+BAR = {10: 78.54, 12: 113.1, 16: 201.06, 20: 314.16, 25: 490.87, 32: 804.25}
 PB = [(0,0),(.45,0),(.45,.1),(.275,.35),(.225,1.1),(.05,1.1)]      # crash barrier, IRC:5-2015 Fig. 2
 def _pb(): c = [(p[0]*q[1]-q[0]*p[1], p[0]+q[0]) for p, q in zip(PB, PB[1:]+PB[:1])]; a = sum(k for k, _ in c)/2; return a, sum(k*v for k, v in c)/6/a
 BARRIER = _pb()        # area m2, centre of mass from the deck edge m
@@ -30,19 +32,19 @@ def template():
     return o
 def stirrup(need):
     """lightest 2-leg stirrup giving at least need mm2/m"""
-    c = [(2*BAR[d]*1000/s, d, s) for d in (10,12,16) for s in (200,175,150,125,100) if 2*BAR[d]*1000/s >= need-1]
+    c = [(2*BAR[d]*1000/s, d, s) for d in (10,12,16) for s in (200,175,150,125,100,90) if 2*BAR[d]*1000/s >= need-1]
     return min(c)
 
 def torsion(P, s, L):
     """ULS torsion of the end zones and the steel for it, for each section: (T kNm, one leg At/s mm2/m, longitudinal Asl mm2).
     Steel: IRC:112-2020 cl. 10.5.2, strut at 45 degrees, thin-walled section girder + its slab, fywd = 0.8 fyk. The 0.9 on the closed area is fitted to the OK/NG limit of a MIDAS result (40 m, 3 girders).
-    T is an ESTIMATE: that MIDAS result (366 kNm at the end, seismic combination, Zone IV) scaled with span, weight per girder, seismic coefficient and height (330 kNm), and span x barrier offset (36 kNm). MIDAS gives the real value; look at its torsion table."""
+    T is an ESTIMATE from two MIDAS results with 3 girders in Zone IV: 398 kNm at 28.2 m between bearings (reference 30 m model) and 366 kNm at 39 m, both in the end zone; scaled with weight per girder, seismic coefficient and height, plus span x barrier offset. MIDAS gives the real value; look at its torsion table."""
     n = int(P['n']); Sg, Y = girders(P); ey = P['B']/2-.225-Y[-1]; Lb = P['Lee']-2*P['off']; A = props(shape(s))[0]
-    wt = lambda B, ts, n_, A_: B*ts/n_+A_+.12*B/n_               # weight of one girder line / 25, last term = barrier and wearing coat
-    te = 330*ZONE[int(P['zone'])][0]/.24*P['Ieq']/1.2/P['Req']*Lb/39*wt(P['B'], P['ts'], n, A)/wt(8.4, .22, 3, .9285)*(s['D']+P['ts'])/2.34; tb = 36*Lb/39*max(ey, 0)/1.175
+    wt = lambda B, ts, n_, A_: B*ts/n_+A_+.12*B/n_               # weight of one girder line / unit weight, last term = barrier and wearing coat
+    te = float(np.interp(Lb, [28.2, 39], [456, 330]))*max(1, Lb/39)*P['gc']/25*ZONE[int(P['zone'])][0]/.24*P['Ieq']/1.2/P['Req']*wt(P['B'], P['ts'], n, A)/wt(8.4, .22, 3, .9285)*(s['D']+P['ts'])/2.34; tb = 36*Lb/39*max(ey, 0)/1.175
     if L is None: tb *= 1/.15          # girder-only model: no slab to relieve the edge girder
     out = {}
-    for i, k in {4: 1, 5: .92, 6: .92, 3: .85, 2: .43, 1: .37}.items():
+    for i, k in {4: 1, 5: .97, 6: .97, 3: .85, 2: .45, 1: .52}.items():
         b = bwe(s) if i == 4 else s['bw']; A = props(shape(s, b))[0]+Sg*P['ts']; sl = math.hypot((s['bb']-b)/2, s['hb'])+math.hypot((s['bt']-b)/2, HTF); u = 2*Sg+2*P['ts']+s['bb']-s['bt']+2*(s['tb']+s['tf']+sl+s['D']-s['tb']-s['hb']-HTF-s['tf'])
         t = A/u; Ak = .9*(A-u*t/2); T = k*(te+tb); out[i] = (T, T*1e3/(2*Ak*.8*P.get('fywk', 500)), T*1e3*(u-4*t)/(2*Ak*.87*500))
     return out
@@ -97,12 +99,19 @@ def on_girders(M):
             for c in itertools.combinations(vs, k):
                 if rd(c) > full+1e-9: put(rd(c), [v[:2] for v in c])
     o = {'A': 0, 'R': 1, 'SV': 2}; M.update(lane=dict(sorted(lane.items(), key=lambda k: (o[k[0][0]], k[0][1]))), case=dict(sorted(case.items(), key=lambda k: (o[k[0][0]], k[0][1]))), arr=arr); return M
-STC = ('Self Weight', 'WET CONC.', 'SIDL WC.1', 'SIDL CB.1', 'PREST.-LOAD.2'); STG = {'DL': 'ST DL', 'wet conc.': 'ST wet conc.', 'SIDL CB': 'ST SIDL CB', 'SIDL WC': 'ST SIDL WC', 'PS': 'ST PS'}
-CSN = lambda c: 'CS '+c
-def st_group(r):
-    '''row of a permanent load with its stage load group changed to the static one'''
-    v = r.split(', '); i = [i for i, x in enumerate(v) if x.strip() in STG or re.fullmatch(r'PS-\d+', x.strip())]; assert len(i) == 1, r
-    x = v[i[0]].strip(); v[i[0]] = STG['PS' if x.startswith('PS-') else x]; return ', '.join(v)
+def hogging(s, H, bars, z, Ap, ep0, Ep):
+    """ultimate hogging moment (kNm) of the girder with the slab cracked: bars (diameter, y, z down from the slab top in mm), cables at heights z (m) with strain ep0; concrete block at the soffit. Gives 0.86 of the resistance MIDAS found for the reference girder (3367 kNm)"""
+    fcd = .67*s['fck']/1.5; ab = [(math.pi*d*d/4, H-zz/1000) for d, _, zz in bars]; best = None
+    def at(x):
+        n = m = 0.0
+        for k in range(60): h = (k+.5)*.8*x/60; c = fcd*width(s, h)*.8*x/60*1000; n -= c; m += c*h
+        for a, h in ab: f_ = max(-478, min(478, .0035*(h-x)/x*2e5)); n += a*f_/1000; m -= a*f_*h/1000
+        for h in z: f_ = max(0, min(1364, (ep0+.0035*(h-x)/x)*Ep*1000)); n += Ap*f_/1000; m -= Ap*f_*h/1000
+        return n, -m
+    lo, hi = .02, H*.9
+    for _ in range(60):
+        x = (lo+hi)/2; n, m = at(x); lo, hi = (x, hi) if n > 0 else (lo, x)
+    return at((lo+hi)/2)[1]
 def model(P, s, cab, DF, go=False):
     """everything the writer needs, in kN and mm; also returned to the checker"""
     q = evaluate(P, s, cab, DF); U = unit(P, cab['ns']); M = dict(P=P, s=s, cab=cab, q=q); mm = lambda v: round(v*1000, 3)
@@ -120,11 +129,12 @@ def model(P, s, cab, DF, go=False):
     st = q['st']; need = {1: max(st[4]['Asw'], st[5]['Asw']), 2: max(st[3]['Asw'], st[4]['Asw']), 3: max(st[1]['Asw'], st[2]['Asw'], st[3]['Asw']), 4: st[0]['Asw'], 5: max(st[0]['Asw'], st[1]['Asw'])}; need[3] = max(need[3], max(st[1]['Asw'], st[2]['Asw'])); need[6] = need[5]
     nj = {1: max(st[4]['Asi'], st[5]['Asi']), 2: max(st[3]['Asi'], st[4]['Asi']), 3: max(st[1]['Asi'], st[2]['Asi'], st[3]['Asi']), 4: st[0]['Asi'], 5: max(st[0]['Asi'], st[1]['Asi'])}; nj[6] = nj[5]
     tor = torsion(P, s, None if go else L); need = {i: v+2*tor[i][1] for i, v in need.items()}          # closed stirrups carry shear and torsion together
+    need[5] = need[6] = max(need[5], need[3]); need[4] = max(need[4], need[5])          # never fewer stirrups towards the support, also where the thick web would need less
     stir = {i: stirrup(v) for i, v in need.items()}; con = {}
     for i, v in nj.items():        # stirrups run into the deck; extra 2-leg bars at the same spacing where the joint needs more
         v = v+2*tor[i][1]; a, d, p = stir[i]; ex = max(0, v-a); e = min([(0, 0, p)] if ex <= 0 else [(2*BAR[b]*1000/p, b, p) for b in (10,12,16) if 2*BAR[b]*1000/p >= ex-1] or [(9e9, 0, p)])
         while e[0] > 1e9:          # wider choice: closer stirrups
-            c = sorted((2*BAR[b]*1000/t, b, t) for b in (10,12,16) for t in (200,175,150,125,100) if 2*BAR[b]*1000/t > stir[i][0]+1)
+            c = sorted((2*BAR[b]*1000/t, b, t) for b in (10,12,16) for t in (200,175,150,125,100,90) if 2*BAR[b]*1000/t > stir[i][0]+1)
             stir[i] = a, d, p = c[0]; ex = max(0, v-a); e = min([(0, 0, p)] if ex <= 0 else [(2*BAR[b]*1000/p, b, p) for b in (10,12,16) if 2*BAR[b]*1000/p >= ex-1] or [(9e9, 0, p)])
         con[i] = (a+e[0], e[1], e[2])
     third = half/4; xs_t = [x for x in X if P['Ls']-1e-6 < x < xT+1e-6]; he, hm = bwe(s)*500-1, s['bw']*500; hw = [round(he+(hm-he)*(x-P['Ls'])/P['Lt'], 1) for x in xs_t]; HS = {1: (hm, hm), 2: (hm, hm), 3: (hm, hm), 4: (he, he)}
@@ -176,7 +186,7 @@ def model(P, s, cab, DF, go=False):
     # ------------ loads, kN and m
     K = {}; K['cb'] = P['gc']*BARRIER[0]; K['yb'] = yb; tr = [S+((B/2-Y[-1])-S/2 if g in (0, n-1) else 0) for g in range(n)] if n > 1 else [B]; K['wet'] = [t*ts*P['gc'] for t in tr]; K['wc'] = [(t-(P['kb'] if g in (0, n-1) else 0))*P['twc']*P['gwc'] for g, t in enumerate(tr)]
     K['dia'] = [P['tdia']*(D-DIA)*P['gc']*(S-w)*(1 if 0 < g < n-1 else .5) for w in (bwe(s), s['bw']) for g in range(n)]          # end (first n) and midspan (last n), kN on each girder
-    K.update(wind(P, H, B, L)); K['up'], K['dn'] = temperature(P['Tmx'], P['Tmn']); NL = lanes(B-2*P['kb'])
+    K.update(wind(P, H, B, L)); K['up'], K['dn'] = P['Tup'], P['Tdn']; NL = lanes(B-2*P['kb'])
     def train(v): W, sp = VEH[v]; h = len(W)//2; x = np.r_[0, np.cumsum(sp)]; on = [w if a_ <= Lg else 0 for w, a_ in zip(W, x)]; return sum(on[:h]), sum(on[h:])
     ta, tr_ = train('A'), train('RW'); K['br'] = max(.2*t[0]+.1*t[1] for t in (ta, tr_))+.05*sum(ta)*max(0, NL-2); K['llm'] = .2*max(NL*sum(ta), NL//2*sum(tr_))/Lg
     M['K'] = K; M['NL'] = NL
@@ -196,6 +206,12 @@ def model(P, s, cab, DF, go=False):
             else: comb.append((a_[1], [cs(t, w, (1, 1, 1, 1)) for t, w in sorted(v.items())]))
     comb = [c for i, c in enumerate(comb) if c not in comb[:i]]
     sv = [cs('SV', [e], (1, 1, 1, 1)) for e in ((P['esv'], -P['esv']) if P['esv'] else (0.0,))] if P['SV'] else []
+    # names as in the reference: L, C, R from the left kerb to the right one
+    nw = {}
+    for t, nm in (('A', 'CA'), ('R', '70R'), ('SV', 'SV')):
+        k = [(k, v) for k, v in case.items() if k[0] == t]; k.sort(key=lambda q_: -sum(q_[0][1])/len(q_[0][1])); w = 'LCR' if len(k) == 3 else 'LR' if len(k) == 2 else None
+        if w and len({len(q_[0][1]) for q_ in k}) == 1: nw.update({v: nm+' '+c for (_, v), c in zip(k, w)})
+    o_ = {'A': 0, 'R': 1, 'SV': 2}; case = {k: nw.get(v, v) for k, v in sorted(case.items(), key=lambda q_: (o_[q_[0][0]], -sum(q_[0][1])/len(q_[0][1])) if nw else 0)}; no = {v: i for i, v in enumerate(case.values())}; comb = sorted([(a, [nw.get(v, v) for v in c]) for a, c in comb], key=lambda c: (len(c[1]), no[c[1][0]]) if nw else 0); sv = [nw.get(v, v) for v in sv]
     M.update(lane=lane, case=case, comb=comb, sv=sv, go=go); return on_girders(M) if go else M
 
 def write(M):
@@ -207,10 +223,13 @@ def write(M):
     vol = props(shape(s))[0]*M['Lg']+2*(props(shape(s, bwe(s)))[0]-props(shape(s))[0])*(P['Ls']+P['Lt']/2); M['Wg'] = n*vol*P['gc']
     tot = dict(sw=M['Wg'], wet=sum(K['wet'])*M['Lg']+2*sum(K['dia'][:n])+sum(K['dia'][n:]), cb=2*K['cb']*M['Lg'], wc=sum(K['wc'])*M['Lg']); M['tot'] = tot
     w(';  Compare in MIDAS, total vertical reaction in kN: Self Weight %.0f, WET CONC. %.0f, SIDL CB.1 %.0f, SIDL WC.1 %.0f' % (tot['sw'], tot['wet'], tot['cb'], tot['wc']),
-      ';  ASSUMED, confirm for the site: basic wind %g m/s (%g m/s with live load) at %g m height, %s terrain%s, shade air %g to %g C, seismic zone %s, soil type %d, I = %g, R = %g' % (P['Vb'], P['VbL'], P['Hd'], 'TC%d' % P['terr'], ', valley or lee side of a hill x 1.2' if P['hill'] else '', P['Tmn'], P['Tmx'], ZONE[int(P['zone'])][2], P['soil'], P['Ieq'], P['Req']),
+      ';  ASSUMED, confirm for the site: basic wind %g m/s (%g m/s with live load) at %g m height, %s terrain%s, uniform temperature +%g / -%g C, seismic zone %s, soil type %d, I = %g, R = %g' % (P['Vb'], P['VbL'], P['Hd'], 'TC%d' % P['terr'], ', valley or lee side of a hill x 1.2' if P['hill'] else '', P['Tup'], P['Tdn'], ZONE[int(P['zone'])][2], P['soil'], P['Ieq'], P['Req']),
       ';  Loads: crash barrier = nodal loads on its own line of nodes%s; all other loads on the deck = element beam loads, eccentricity type Offset (deck top), never Centroid.' % (' (girder-only file: on the edge girder nodes, with the moment)' if M['go'] else ''),
-      ';  Wind IRC:6 cl. 209 of Amendment 10, uplift a quarter of the width off the centre (on -Y; for wind from +Y read the mirrored girder); temperature cl. 215 of Amendment 6; concrete %g kN/m3 (Amendment 9); no temperature gradient in ULS (IRC:112 cl. 7.3).' % P['gc'],
-      ';  ASSUMED: bearing layout and stiffness, nominal longitudinal bars, stage days, anchor and sheath sizes', *((';  GIRDER-ONLY MODEL: no slab strips. Each girder keeps its composite section (girder + its own slab width); slab weight is load in WET CONC.',
+      ';  Stressing, construction stages, temperature and load combinations are those of the reference model "30m span corrected.mct": all cables one after the other at a girder age of %g days, before the slab; dead load, prestress, creep and shrinkage come into the combinations from the stages (CS).' % P['t1'],
+      ';  Wind IRC:6 cl. 209 of Amendment 10, uplift a quarter of the width off the centre (on -Y; for wind from +Y read the mirrored girder); wind on the structure at full speed also together with live load, which is on the safe side; concrete %g kN/m3 (Amendment 9).' % P['gc'],
+      ';  Impact is written as the part MIDAS adds to 1: %.4f for Class A and 70R means loads x %.4f. PSC design code: IRC:112-2020.' % (impact('A', M['L']), 1+impact('A', M['L'])),
+      *((';  Frequent combination: tension allowed, crack width %.2f mm by hand calculation, limit 0.2 mm (IRC:112-2020 Table 12.1, exposure moderate or severe); decompression kept under permanent loads.' % M['w'][0],) if P.get('row') and not P['strict'] else ()),
+      ';  ASSUMED: bearing layout and stiffness, nominal longitudinal bars, anchor and sheath sizes. The top bars of the girder also stand for the longitudinal steel of the deck slab, which MIDAS does not count', *((';  GIRDER-ONLY MODEL: no slab strips. Each girder keeps its composite section (girder + its own slab width); slab weight is load in WET CONC.',
       ';  Diaphragms stay (3 lines, weightless members, weight is in WET CONC.): they hold the girders against the torsion of the crash barrier and share the live load.',
       ';  Live load: lane on each girder, load applied on the lane element (LANE). LL-ARR combinations = sum of the girder cases x share of the vehicles by statics.',
       ';  Slab is not modelled as a deck plate: transverse wind and seismic results are not those of the full deck; use the model with slab for them.') if M['go'] else ()), ';---------------------------------------------------------------------------', '')
@@ -223,7 +242,7 @@ def write(M):
         return o+[t]
     blk('*GROUP', *grp('GIRDERS', gg+list(M['top'].values())+list(M['bot'].values()), ge), *grp(CB, sorted({v for e in cb for v in M['el'][e][2:]}), cb))
     blk('*BNDR-GROUP', ' RIGID, 0', ' ELASTIC, 0', ' SUPPORT, 0'); n1, n2 = cab['n1'], cab['n2']; ps = ['PS-%d' % (c+1) for c in range(M['nc'])]
-    blk('*LOAD-GROUP', *[' '+g for g in ['DL','wet conc.','SIDL CB','SIDL WC','temp rise','temp fall','+ve tpg','-ve tpg','LL']+ps+list(STG.values())])
+    blk('*LOAD-GROUP', *[' '+g for g in ['DL','wet conc.','SIDL CB','SIDL WC','temp rise','temp fall','+ve tpg','-ve tpg','LL']+ps])
     E = lambda x: Ecm(x)/1000
     def conc(i, nm, x, wt): return '%5d, CONC , %-18s, 0, 0, , C, NO, 0.05, 2,  %.4e,   0.2,  1.2000e-05, %s, %s' % (i, nm, E(x), f(wt/1e9), f(wt/1e9/G_))
     dbm = lambda i, x: '%5d, CONC , %-18s, 0, 0, , C, NO, 0.05, 1, IRC(RC)    ,            , %-14s, NO, %.5g' % (i, 'M%d' % x, 'M%d' % x, 22*((x+10)/12.5)**.3)
@@ -243,8 +262,13 @@ def write(M):
     c = 60.; bb, bt, tb, tf, Dm, tm = (v*1000 for v in (s['bb'], s['bt'], s['tb'], s['tf'], D, ts)); Hm = Dm+tm
     def lines(h):                      # (diameter, number, y and z of the first bar, y and z of the last bar)
         z0, z1 = tm+tf+HTF*1000, Hm-tb-s['hb']*1000; k = max(2, math.ceil((z1-z0)/200)+1); yb_, yt = bb/2-c, bt/2-c
-        return [(16, max(3, math.ceil(2*yb_/125)+1), -yb_, Hm-c, yb_, Hm-c), (12, 2, -yb_, Hm-tb, yb_, Hm-tb), (12, max(4, math.ceil(2*yt/200)+1), -yt, tm+c, yt, tm+c), (12, k, c-h, z0, c-h, z1), (12, k, h-c, z0, h-c, z1)]
+        return [(16, max(3, math.ceil(2*yb_/125)+1), -yb_, Hm-c, yb_, Hm-c), (12, 2, -yb_, Hm-tb, yb_, Hm-tb), (*M['topbar'], -yt, tm+c, yt, tm+c), (12, k, c-h, z0, c-h, z1), (12, k, h-c, z0, h-c, z1)]
     bars = lambda h: [(d, y0+(y1-y0)*i/(k-1), z0+(z1-z0)*i/(k-1)) for d, k, y0, z0, y1, z1 in lines(h) for i in range(k)]
+    # top bars: MIDAS checks the vertical earthquake (EQV) also on its own, without dead load, as a hogging moment: 0.45 x permanent moment for Zone IV, I = 1.2, R = 1 (0.43 in the MIDAS result of the reference model). The bars stand for the longitudinal steel of the deck slab too, which MIDAS does not count
+    qm = M['q']['st'][-1]; Me = .45*ZONE[int(P['zone'])][0]/.24*P['Ieq']/1.2/P['Req']*(qm['Msw']+qm['Msl']+qm['Mcb']+qm['Mwc']); nt = [max(4, math.ceil(2*(bt/2-c)/v)+1) for v in (200, 125, 100)]; Ap_ = cab['ns']*P['a1']
+    for M['topbar'] in [(d, k) for d in (12, 16, 20, 25, 32) for k in nt]:
+        M['hog'] = (hogging(s, H, bars(M['HS'][1][0]), M['q']['mid'], Ap_, qm['Pf']*1000/(len(M['q']['mid'])*Ap_*P['Ep']*1000), P['Ep']), Me)
+        if M['hog'][0] >= Me: break
     n_ = 1/eg; ac = {}
     for i, (h1, h2) in HS.items():
         ac[i] = [comp(props(shape(s, 2*h/1000)), M['Bc'], ts, n_, D)[1]*1000 for h in (h1, h2)]
@@ -261,7 +285,7 @@ def write(M):
     blk('*REBAR-PSC', *R)
     # cables
     blk('*TENDON-GROUP', *[' PS%d' % (c_+1) for c_ in range(M['nc'])])
-    blk('*TDN-PROPERTY', '   Tendon, INTERNAL, 2, %s, %s, 7, 1, %s, %s, %s, %s, POST, %s, %s, YES, 0, , , ,, 0, NO, 0, 0, 5e-06, USER, , 0' % (f(cab['ns']*P['a1']), f(M['U']['phi']*1000), f(P['mu']), f(P['kw']/1000), f(P['fpk']/1000), f(.87*P['fpk']/1000), f(P['slip']), f(P['slip'])))
+    blk('*TDN-PROPERTY', '   Tendon, INTERNAL, 2, %s, %s, 7, 1, %s, %s, %s, %s, POST, %s, %s, YES, 0, , , ,, 0, NO, 0, 0, 5e-06, USER, , 0' % (f(cab['ns']*P['a1']), f(M['U']['phi']*1000), f(P['mu']), f(P['kw']/1000), f(P['fpk']/1000), f(P['fpy']/1000), f(P['slip']), f(P['slip'])))
     pr, pf = [], []
     for g, ids in enumerate(gird):
         for c_, pt in enumerate(M['pts']):
@@ -270,9 +294,8 @@ def write(M):
             pr += ['        Y=%s, %s, %s, 0, 0, NONE, , , , NO' % (f(round(x*1000, 1)), f(round(y*1000, 1)), 'YES' if m else 'NO') for x, y, z, m in yp]+['        Z=%s, %s, %s, 0, 0, NONE, , , , NO' % (f(round(x*1000, 1)), f(round(-z*1000, 1)), 'YES' if m else 'NO') for x, y, z, m in pt]
             pf.append(' %s, FORCE, BOTH, %s, %s, 0, PS-%d' % (nm, f(round(M['F'], 1)), f(round(M['F'], 1)), c_+1))
     blk('*TDN-PROFILE', *pr)
-    # permanent loads are written twice: as ordinary static cases (used by the combinations as ST, load groups 'ST ...' that no stage calls) and, last in the list, as CS cases that only the stages use
-    d0_, d1_ = 'without live load - basic wind %g m/s' % P['Vb'], 'with live load - basic wind %g m/s' % P['VbL']
-    LC = [('Temp. Rise','T ',''),('Temp. Fall','T ',''),('+ve TPG','TPG',''),('-ve TPG','TPG',''),('Braking','BRK',''),('Longitudnal Wind Load (Str.)','W ',d0_),('Transverse Wind Load (Str.)','W ',d0_),('Uplift Wind Load (Str.)','W ',d0_),('Long. Wind with LL (Str.)','W ',d1_),('Trans. Wind with LL (Str.)','W ',d1_),('Uplift Wind with LL (Str.)','W ',d1_),('Longitudnal Wind Load (LL)','WL',d1_),('Transverse Wind Load (LL)','WL',d1_),('Self Weight','D ',''),('WET CONC.','D ',''),('SIDL WC.1','DW',''),('SIDL CB.1','DC',''),('PREST.-LOAD.2','PS',''),('LL Seis Mass','USER','20% live load for seismic mass IRC:6 218.5.2')]+[(CSN(c), 'CS', 'only in construction stages') for c in STC]
+    # load cases as in the reference; the permanent loads act in the stages only (type CS) and stand last in the list
+    LC = [('Temp. Rise','T ',''),('Temp. Fall','T ',''),('+ve TPG','TPG',''),('-ve TPG','TPG',''),('Braking','BRK',''),('Longitudnal Wind Load (Str.)','W ',''),('Transverse Wind Load (Str.)','W ',''),('Uplift Wind Load (Str.)','W ',''),('Longitudnal Wind Load (LL)','WL',''),('Transverse Wind Load (LL)','WL',''),('LL Seis Mass','USER','20% live load for seismic mass IRC:6 218.5.2'),('Self Weight','D ',''),('WET CONC.','CS',''),('SIDL WC.1','CS',''),('SIDL CB.1','CS',''),('PREST.-LOAD.2','CS','')]
     blk('*STLDCASE', *['   %s, %s, %s' % t for t in LC])
     for k in ('*DGN-STEEL','*DGN-CONC'): blk(k)
     blk('*CONSTRAINT', '   %s, 1111111, SUPPORT' % rng(M['bot'].values())); mg = n//2; el = []
@@ -281,23 +304,22 @@ def write(M):
     blk('*ELASTICLINK', *el); blk('*RIGIDLINK', *['%6d, 111111, %d, RIGID' % (M['grid'][i][M['jg'][g]], M['top'][i,g]) for g in range(n) for i in M['ends']])
     blk('*LOADTOMASS', '   XYZ, YES, YES, YES, YES, 9806', '   WET CONC., 1, SIDL CB.1, 1, SIDL WC.1, 1, LL Seis Mass, 1'); blk('*EIGEN-CTRL', '   LANCZOS, %d, 20, 1, 1e-10, NO, 0, 0, NO' % NM)
     # loads; kN/m = 1e-3 kN/mm
-    cs_ = []
     def use(c_, k, *rows):
-        if c_ in STC: cs_.append((CSN(c_), k, rows)); rows = [st_group(r) for r in rows]
         W.append('*USE-STLD, '+c_); W.append(''); blk(k, *rows); W.append('; End of data for load case [%s] -------------------------' % c_); W.append('')
     def ul(e, d, v, g, ecc=0., a=0., b=1.):
         """beam load, always from the section offset point (type 1 = Offset = deck top on the girder axis), never from the centroid (type 0); ecc = m up for a horizontal load, m to +Y for a vertical one"""
         t = f(round(ecc*1000, 1)); return '%6d, BEAM   , UNILOAD, %s, NO , YES, 1, %s, %s, %s, NO, %s, %s, %s, %s, 0, 0, 0, 0, %s, NO, 0, 0, NO, ' % (e, d, 'LY' if d == 'GZ' else 'GZ', t, t, f(round(a, 6)), f(v/1000), f(round(b, 6)), f(v/1000), g)
     use('Temp. Rise', '*ELTEMPER', *['%6d, %s, temp rise' % (e, f(K['up'])) for e in ge]); use('Temp. Fall', '*ELTEMPER', *['%6d, %s, temp fall' % (e, f(-K['dn'])) for e in ge])
-    for c_, g, pts in zip(('+ve TPG', '-ve TPG'), ('+ve tpg', '-ve tpg'), gradient(H, P['twc'])):
+    for c_, g, pts in zip(('+ve TPG', '-ve TPG'), ('+ve tpg', '-ve tpg'), gradient(H)):
         o = []
         for e in ge: o += ['  %d, LZ, Top, %d, %s, YES' % (e, len(pts)-1, g)]+['    ELEMENT,  0, 0, 0, 0, 0, 3, %s, 3, %s, %s, %s' % (f(round(a[0]*1000, 1)), f(round(b[0]*1000, 1)), f(a[1]), f(b[1])) for a, b in zip(pts, pts[1:])]
         use(c_, '*BSTEMPER', *o)
     sp = [e for g in gird for e in g[M['ends'][0]:M['ends'][1]]]
     use('Braking', '*BEAMLOAD', *[ul(e, 'GX', K['br']/n/M['L'], 'LL') for e in sp])
-    for c_, d, v, z in (('Longitudnal Wind Load (Str.)','GX',K['wL0'],K['zT']),('Transverse Wind Load (Str.)','GY',K['wT0'],K['zT']),('Uplift Wind Load (Str.)','GZ',K['wV0'],-K['eV']),('Long. Wind with LL (Str.)','GX',K['wL1'],K['zT1']),('Trans. Wind with LL (Str.)','GY',K['wT1'],K['zT1']),('Uplift Wind with LL (Str.)','GZ',K['wV1'],-K['eV']),('Longitudnal Wind Load (LL)','GX',K['wLL'],K['zL']),('Transverse Wind Load (LL)','GY',K['wTL'],K['zL'])):
+    w0 = lambda k: max(K[k+'0'], K[k+'1'])
+    for c_, d, v, z in (('Longitudnal Wind Load (Str.)','GX',w0('wL'),K['zT']),('Transverse Wind Load (Str.)','GY',w0('wT'),K['zT']),('Uplift Wind Load (Str.)','GZ',w0('wV'),-K['eV']),('Longitudnal Wind Load (LL)','GX',K['wLL'],K['zL']),('Transverse Wind Load (LL)','GY',K['wTL'],K['zL'])):
         use(c_, '*BEAMLOAD', *[ul(e, d, v/n, 'LL', z) for e in ge])
-    use('Self Weight', '*SELFWEIGHT', '0, 0, -1, DL'); o = [ul(e, 'GZ', -K['wet'][g], 'wet conc.') for g in range(n) for e in gird[g]]
+    use('LL Seis Mass', '*BEAMLOAD', *[ul(e, 'GZ', -K['llm']/n, 'LL') for e in ge]); use('Self Weight', '*SELFWEIGHT', '0, 0, -1, DL'); o = [ul(e, 'GZ', -K['wet'][g], 'wet conc.') for g in range(n) for e in gird[g]]
     for i in M['ib']:                  # diaphragm weight spread over its own thickness, on the bare girders
         for g in range(n):
             v = K['dia'][(n if i == M['mid'] else 0)+g]/P['tdia']
@@ -309,10 +331,9 @@ def write(M):
     o = []; wl = M['wl'] or {i: (X[min(i+1, N-1)]-X[max(i-1, 0)])/2 for i in range(N)}
     for j, sg in zip(M['jb'], (-1, 1)):
         for i, t in sorted(wl.items()): o.append('%6d, 0, 0, %s, %s, 0, 0, SIDL CB, ' % (M['grid'][i][j], f(round(-K['cb']*t, 5)), f(round(-K['cb']*t*(sg*K['yb']-M['YS'][j])*1000, 3))))
-    use('SIDL CB.1', '*CONLOAD', *o); use('PREST.-LOAD.2', '*TDN-PRESTRESS', *pf); use('LL Seis Mass', '*BEAMLOAD', *[ul(e, 'GZ', -K['llm']/n, 'LL') for e in ge])
-    for c_, k, rows in list(cs_): use(c_, k, *rows)
+    use('SIDL CB.1', '*CONLOAD', *o); use('PREST.-LOAD.2', '*TDN-PRESTRESS', *pf)
     # stages
-    t1, t2, t3 = P['t1'], P['t2'], P['t3']; ta = min(14, round((t3-t2)/2)); st = ['  NAME=CS-1, %g, YES, NO, NO, 5' % (t2-t1), '  STEP='+', '.join('%g' % (.1*(i+1)) for i in range(n1)), '  AELEM=GIRDERS, %g' % t1, '  ABNDR=ELASTIC, DEFORMED, SUPPORT, DEFORMED, RIGID, DEFORMED', '  ALOAD=DL, FIRST, '+', '.join('PS-%d, %g' % (i+1, .1*(i+1)) for i in range(n1)),
+    t1, t2, t3 = P['t1'], P['t2'], P['t3']; ta = min(14, round((t3-t2)/2)); dt = .2 if n1 <= 4 else math.floor(90/n1)/100; st = ['  NAME=CS-1, %g, YES, NO, NO, 5' % (t2-t1), '  STEP='+', '.join('%g' % round(dt*(i+1), 2) for i in range(n1)), '  AELEM=GIRDERS, %g' % t1, '  ABNDR=ELASTIC, DEFORMED, SUPPORT, DEFORMED, RIGID, DEFORMED', '  ALOAD=DL, FIRST, '+', '.join('PS-%d, %g' % (i+1, round(dt*(i+1), 2)) for i in range(n1)),
          '  NAME=CS-2, %g, YES, NO, NO, 5' % ta, '  ALOAD=wet conc., FIRST', '  NAME=CS-3, %g, YES, NO, NO, 5' % (t3-t2-ta), '  AELEM=%s, %g' % (CB, ta)]
     if n2: st += ['  NAME=CS-3A, 1, YES, NO, NO, 5', '  ALOAD='+', '.join('PS-%d, FIRST' % (n1+i+1) for i in range(n2))]
     blk('*STAGE', *st, '  NAME=CS-4, 10000, YES, NO, NO, 5', '  ALOAD=SIDL CB, FIRST, SIDL WC, FIRST')
@@ -321,7 +342,7 @@ def write(M):
     blk('*SFUNCTION', '   FUNC=%s, 1, 0, 1, 9806, 0.05, "IRC:6-2017 Zone %s (Z=%.2f) Soil %s, I=%.2f, R=%.2f", 1.000000' % (fn, zn, Z, sn_, P['Ieq'], P['Req']), '   IRC:SP:114-2018, %d, %d, 5, 1, %g, %g, 6,0 ' % (zi, si, P['Ieq'], P['Req']), *['      '+', '.join(pt[i:i+2]) for i in range(0, len(pt), 2)])
     o = []
     for nm, d, a, sc in (('EQ-T','XY',90,1.4),('EQ-L','XY',0,1.4),('EQ-V','Z',0,1.4*2/3)): o += ['   NAME=%s, %s, %d, %.4f, 1, NO, NO, LOG, , ANGLE, 0.3' % (nm, d, a, sc), '        CQC, NO, 0, YES', '        '+fn, '        '+','.join(['YES, 1']*NM)]
-    blk('*SPLDCASE', *o); blk('*STAGE-CTRL'); W[:] = [re.sub(r'^(  (?:DL|Erection Load \d), DW, )(.+)$', lambda m: m[1]+CSN(m[2]), l) if l.startswith(('  DL, DW', '  Erection Load')) else l for l in W]; blk('*MVLDCODE')
+    blk('*SPLDCASE', *o); blk('*STAGE-CTRL'); blk('*MVLDCODE')
     # lanes on the middle girder; ECC positive = right hand of the element = -Y
     ref = [e for e in gird[mg]]; o = []
     for (t, y), nm in M['lane'].items():
@@ -333,13 +354,12 @@ def write(M):
     blk('*MVLDCASE(ID)', *o); o = []; sl = Bc*tm/(Bc+tm); u2 = lambda h: 2*props(shape(s, 2*h/1000))[0]/perim(dict(s, bw=2*h/1000))*1000
     for i, (a, b) in HS.items(): o += ['   SEC=%d, CS-1, NORMAL, %s' % (i, 'YES' if a != b else 'NO'), '       1, ELEM, , CS-1, %g, 1, 1, 1, 1, 1, 1, 1, 1, %s, 0, 0' % (t1, f((u2(a)+u2(b))/2)), '       2, MATL, 3, CS-3, %g, 1, 1, 1, 1, 1, 1, 0, 1, %s, 0, 0' % (ta, f(sl))]
     blk('*CPOSECT4CS', *o)
-    # combinations: office set, live load lines rebuilt; prestress = 0.9 and 1.1 (cl. 7.9.5) x long-term force / force after friction and slip, at midspan
-    r_ = ltr(M); pf_ = {'PMIN': f(round(.9*r_, 3)), 'PMAX': f(round(1.1*r_, 3))}
+    # combinations of the reference model, same names and factors; only the live load lines follow the lanes of this deck
     lc = T['*LOADCOMB']; hd = [l for l in lc[1:] if l.lstrip().startswith(';')]; rec = []
     for l in lc[1:]:
         if l.lstrip().startswith(';'): continue
         if l.startswith('   NAME='): rec.append([l, []])
-        else: v = [x.strip() for x in l.split(',')]; rec[-1][1] += [(v[i], v[i+1], pf_.get(v[i+2], v[i+2])) for i in range(0, len(v)-2, 3)]
+        else: v = [x.strip() for x in l.split(',')]; rec[-1][1] += [tuple(v[i:i+3]) for i in range(0, len(v)-2, 3)]
     nmof = lambda r: r[0].split('=')[1].split(',')[0]; mixed = [c_ for c_ in M['comb'] if len(c_[1]) > 1 and not M['go']]; new = []
     for i, (red, cs) in enumerate(mixed): new.append(['   NAME=LL-MIX%d, CONC, STRENGTH, 0, 0, , 0, 0, 0, 1' % (i+1), [('MV', c_, f(red)) for c_ in cs]])
     arr = M['arr'] if M['go'] else []; sv_ = lambda a: a[2][0][0] == 'SV'
@@ -353,19 +373,6 @@ def write(M):
         elif nm == 'LL-SV':
             if M['sv']: new.append([r[0], [('MV', c_, '1') for c_ in M['sv']]])
         elif M['sv'] or '-SV' not in nm: new.append([r[0], [t for t in r[1] if M['sv'] or '-SV' not in t[1]]])
-    for r in new:                      # IRC:112 cl. 7.3 (4): no temperature gradient in the ultimate limit state
-        if re.match(r'U\d', nmof(r)): r[1] = [(t, 'TEMP-U' if c == 'TEMP' else c, v) for t, c, v in r[1]]
-    # MIDAS designs every STRENGTH combination on its own, so an earthquake-only part (no dead load) would be checked as a real case and fail in hogging: each direction is written inside the full combination
-    eqn = [(nmof([a]), b) for a, b in new if re.match(r'EQ[LTV]\d$', nmof([a]))]; full = []
-    for a, b in new:
-        nm = nmof([a])
-        if nm == 'EQ' or re.match(r'EQ[LTV]\d$', nm): continue
-        k = [x for x in b if x[1] == 'EQ']
-        if k:
-            for e, r in eqn: full.append([a.replace(nm, nm.split('-')[0]+'-'+e, 1), [y for x in b for y in ([(t, c, f(round(float(v)*float(x[2]), 4))) for t, c, v in r] if x is k[0] else [x])]])
-        elif nm == 'ULS-ENV': full.append([a, [y for x in b for y in ([(x[0], x[1].split('-')[0]+'-'+e, x[2]) for e, _ in eqn] if re.match(r'U\d+-EQ', x[1]) else [x])]])
-        else: full.append([a, b])
-    new = full
     W.append(lc[0]); W.extend(hd)
     for a, b in new: W.append(a); W.extend('        '+', '.join('%s, %s, %s' % t for t in b[i:i+3]) for i in range(0, len(b), 3))
     W.append(''); blk('*ANAL-CTRL'); blk('*PERFORM-ANAL-ENTRY', '  All Moving Load Batch Analysis, 8, '+', '.join(str(i+1) for i in range(len(M['case']))))
@@ -377,33 +384,40 @@ def write(M):
     blk('*PSC-SHEAR-CONNECTOR', *['   %s, YES, 2, 2, 90, 90, %s, %s, 0.5, 0.5' % (rng([e for e in ge if M['el'][e][1] == i]), f(round(a[0])), f(round(a[0]))) for i, a in M['con'].items()]); o = []
     for g, ids in enumerate(gird): r = ['%d, 0, 0' % e for e in ids]; o += ['   NAME=G%d, NO, 0' % (g+1), '        YES, %s' % f(round(M['Lg']*1000, 1))]+['        '+', '.join(r[i:i+7]) for i in range(0, len(r), 7)]
     blk('*SPAN-INFO', *o); blk('*SECTION MANAGER-REBAR', *SM); blk('*SECTION MANAGER-REBAR DESIGN', *SM); W.append('*ENDDATA'); return W
-def ltr(M): m = M['q']['st'][-1]; return m['Pf']/m['P0']
 def save(M, out):
     t = '\r\n'.join(write(M))+'\r\n'; open(out, 'w', encoding='cp1252', newline='').write(t); return t
-GIRDER = {'1800': dict(s=dict(D=1.8, bt=.65, bb=.65, tb=.30, bw=.35, tf=.20, hb=.15), P=dict(proj=.375, Ls=1.2, Lt=1.5))}      # a usual 1.8 m girder and its end geometry
+GIRDER = {'1800': dict(s=dict(D=1.8, bt=.65, bb=.65, tb=.30, bw=.35, tf=.20, hb=.15), P=dict(proj=.375, Ls=1.2, Lt=1.5))}      # girder and end geometry of the user's 30 m Zone IV model
+TENS = ('Frequent: no tension (Table 12.1)', 'Rare: tension below fctm, uncracked (12.1)')
+def judge(P, s, cab, q):
+    """design checks not passed. For the reference girder (P['row'], strict = 0) tension is allowed in the frequent and rare combinations, as in the reference model, and the crack width is limited to 0.2 mm instead"""
+    if not q.get('st'): return q['fail']
+    if not P.get('row') or P['strict']: return q['fail']
+    b = [k for k in q['fail'] if k not in TENS]; q['w'] = crack.width_max(P, s, cab, q) if not b else (9.0, 0, 0)
+    return b+(['Frequent: crack width 0.2 mm (12.3.4)'] if not b and q['w'][0] > .2 else [])
 def fixed(P, s):
-    """cables for a girder of given size: the fewest strands that pass every check with 0.5 MPa left in the frequent combination, lowest grade first"""
-    k = 'Frequent: no tension (Table 12.1)'
+    """cables for the reference girder: stressed as in the reference (all before the slab), 4 cables in one vertical row if they are enough, the fewest strands that pass every check, lowest grade first.
+    The lowest cable is 164 mm above the soffit as in the reference; if that is not enough it goes down to the least cover before a strand is added"""
+    low = P['cov']+P['phi']/2; only = P.pop('ns', None)
     for fck in (45., 50., 55.):
-        t = dict(s, fck=fck); DF = sharing(P, t); c = []
-        for n1, n2 in ((2, 1), (3, 0), (2, 2), (3, 1), (4, 0), (3, 2), (4, 1), (5, 0)):
-            for ns in range(8, 20):
-                q = evaluate(P, t, dict(n1=n1, n2=n2, ns=ns), DF)
-                if q['ok'] and q['chk'][k][1] >= .5: c.append(((n1+n2)*ns, n1+n2, dict(n1=n1, n2=n2, ns=ns))); break
-        if c: return t, min(c, key=lambda v: v[:2])[2], DF
+        t = dict(s, fck=fck); DF = sharing(P, t)
+        for nc in (4, 3, 5) if P['Lee'] < 24 else (4, 5):
+            for ns in [int(only)] if only else range(7, 20):
+                for row in (.164, low):
+                    p = dict(P, row=row); c = dict(n1=nc, n2=0, ns=ns); q = evaluate(p, t, c, DF)
+                    if not judge(p, t, c, q): P['row'] = row; return t, c, DF
     raise SystemExit('no cable set passes for this girder at this span; nothing was written')
 def pick(o):
     """(P, s, cab, DF) from the workbook, the stored results or a new search"""
     X = os.path.abspath(o.book or os.path.join(TOP, 'PSC_Section_Optimization.xlsx')); jf = os.path.join(HERE, 'results', os.path.splitext(os.path.basename(X))[0]+'.json')
     if getattr(o, 'girder', None):
         from optimize import read, valid
-        P = read(X)[0] if os.path.exists(X) else defaults(); g = GIRDER[o.girder]; P.update(g['P'], SV=1, rmin=10., rmax=30.); P.update({k: v for k, v in (('Lee', o.span), ('B', o.width), ('n', o.n), ('SV', o.sv)) if v is not None}); t = {k: float(v) for k, v in (t.split('=') for t in o.set)}
-        if set(t)-set(defaults()): raise SystemExit('unknown input: '+', '.join(set(t)-set(defaults())))
-        P.update(t); P['n'] = int(P['n']); valid(P); return (P, *fixed(P, g['s']))
+        P = read(X)[0] if os.path.exists(X) else defaults(); g = GIRDER[o.girder]; P.update(g['P'], SV=1, rmin=10., rmax=30., strict=0, stg=1); P.update({k: v for k, v in (('Lee', o.span), ('B', o.width), ('n', o.n), ('SV', o.sv)) if v is not None}); t = {k: float(v) for k, v in (t.split('=') for t in o.set)}
+        if set(t)-set(defaults())-{'ns'}: raise SystemExit('unknown input: '+', '.join(set(t)-set(defaults())))
+        P.update(t); P['n'] = int(P['n']); valid(P); k = fixed(P, g['s']); return (P, *k)
     if not os.path.exists(X) or not os.path.exists(jf): raise SystemExit('run optimize.py first; nothing found for '+X)
     j = json.load(open(jf)); D0 = defaults(); fix = {k: float(v) for k, v in (t.split('=') for t in o.set)}
     if set(fix)-set(D0): raise SystemExit('unknown input: '+', '.join(set(fix)-set(D0)))
-    site = {'Vb','VbL','hill','Hd','terr','Tmx','Tmn','zone','soil','Ieq','Req'}
+    site = {'Vb','VbL','hill','Hd','terr','Tup','Tdn','zone','soil','Ieq','Req'}
     from optimize import read, valid
     P, ex = read(X); P['n'] = int(P['n']); new = {k: v for k, v in (('Lee', o.span), ('B', o.width), ('n', o.n), ('SV', o.sv)) if v is not None}; P1 = dict(P, **new, **fix)
     if not new and not (set(fix)-site):
@@ -420,16 +434,19 @@ def pick(o):
         if not c: raise SystemExit('no section passed at this span and width; try more girders with --n')
     p, q = min(c, key=lambda t: t[1]['cost']*t[0]['n']); return dict(P1, n=int(p['n'])), q['s'], q['cab'], q['DF']
 def main():
-    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument('--span', type=float); a.add_argument('--width', type=float); a.add_argument('--n', type=int); a.add_argument('--sv', type=int); a.add_argument('--girder', choices=list(GIRDER), help='girder of fixed size instead of the optimised one: 1800 = the 1.8 m girder (24 to 32 m), cables chosen here, special vehicle included'); a.add_argument('--option', type=int, choices=range(1, 7)); a.add_argument('--set', action='append', default=[]); a.add_argument('--out'); a.add_argument('--girder-only', action='store_true', help='no slab strips; loads on the girders, live load shared by statics'); a.add_argument('--book', help='workbook written by optimize.py, if not the one in the project folder'); a.add_argument('--force', action='store_true', help='write the file even if a design check fails'); o = a.parse_args()
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument('--span', type=float); a.add_argument('--width', type=float); a.add_argument('--n', type=int); a.add_argument('--sv', type=int); a.add_argument('--girder', choices=list(GIRDER), help='girder of fixed size instead of the optimised one: 1800 = the 1.8 m girder of the reference 30 m model with its cable layout, strands chosen here (--set ns=12 fixes them), special vehicle included'); a.add_argument('--option', type=int, choices=range(1, 7)); a.add_argument('--set', action='append', default=[]); a.add_argument('--out'); a.add_argument('--girder-only', action='store_true', help='no slab strips; loads on the girders, live load shared by statics'); a.add_argument('--book', help='workbook written by optimize.py, if not the one in the project folder'); a.add_argument('--force', action='store_true', help='write the file even if a design check fails'); o = a.parse_args()
     P, s, cab, DF = pick(o); q = evaluate(P, s, cab, DF)
     if not q.get('st'): raise SystemExit('the cables do not fit in this section; nothing was written')
-    if not q['ok'] and not o.force: raise SystemExit('design checks not passed: %s; nothing was written (--force writes it anyway)' % '; '.join(q['fail']))
+    bad = judge(P, s, cab, q)
+    if bad and not o.force: raise SystemExit('design checks not passed: %s; nothing was written (--force writes it anyway)' % '; '.join(bad))
     for k, ok in (('zone', (2,3,4,5)), ('soil', (1,2,3)), ('terr', (1,2,3,4)), ('hill', (0,1))):
         if P[k] not in ok: raise SystemExit('%s must be one of %s' % (k, ok))
-    M = model(P, s, cab, DF, o.girder_only); out = os.path.join(TOP, 'MCT', 'PSC_%gm_%dG%s%s.mct' % (P['Lee'], P['n'], ('_D%s' % o.girder if o.girder else '')+('_SV' if P['SV'] else ''), '_GirderOnly' if o.girder_only else '')) if not o.out else o.out; os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    M = model(P, s, cab, DF, o.girder_only); M['w'] = q.get('w'); out = os.path.join(TOP, 'MCT', 'PSC_%gm_%dG%s%s.mct' % (P['Lee'], P['n'], ('_D%s' % o.girder if o.girder else '')+('_SV' if P['SV'] else ''), '_GirderOnly' if o.girder_only else '')) if not o.out else o.out; os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     from check_mct import check
     if os.path.exists(out): import shutil; shutil.copy2(out, out[:-4]+'_previous.mct')
     t = save(M, out); bad, info = check(t, M); print('\n'.join(info))
     if bad: os.replace(out, out+'.FAILED'); print('\n'.join('  ERROR '+b for b in bad)); raise SystemExit('the file did not pass its own checks; kept as %s.FAILED' % os.path.basename(out))
+    if q.get('w'): print('Crack width %.3f mm in the frequent combination (limit 0.2)' % q['w'][0])
+    print('Hogging by the vertical earthquake alone: M_Ed about %.0f, M_Rd about %.0f kNm, top bars %d x %d mm; torsion estimate %.0f kNm at the end' % (M['hog'][1], M['hog'][0], M['topbar'][1], M['topbar'][0], M['tor'][4][0]))
     print('Girder M%d %.2f m deep, %d + %d cables of %d strands, %d girders' % (s['fck'], s['D'], cab['n1'], cab['n2'], cab['ns'], P['n'])); print('DONE: '+out)
 if __name__ == '__main__': main()

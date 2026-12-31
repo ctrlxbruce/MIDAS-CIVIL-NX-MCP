@@ -237,6 +237,7 @@ def correct(text, cw, end, mid, dowel_end, dowel_mid):
     t = '\n'.join(o); left = check(Deck(t), cw); return t, {'faults_before': before, 'changes': did, 'faults_left': left, 'joint_steel_mm2_per_m': J, 'impact': I, 'bearing_span_m': round(d.span, 3)}
 
 def missing_dead(d):
-    """Load cases of the type construction stage load that no combination can hold"""
+    """Load cases of the type construction stage load that no combination holds, neither as a static case nor through the stage results (DL, Erection Load n, Dead Load)"""
     C = [F(l)[:2] for l in d.rows('*STLDCASE')]; twin = {n.upper() for n, t in C if t != 'CS'}          # "CS Wet slab" beside a static "Wet slab" is only the copy for the stages
-    return [n for n, t in C if t == 'CS' and not n.upper().startswith('PREST') and not (n.upper().startswith('CS ') and n[3:].upper() in twin)]
+    own = {v[2].upper(): v[0].upper() for v in map(F, d.rows('*STAGE-CTRL')) if len(v) > 2 and re.match(r'(DL|ERECTION LOAD \d+)$', v[0], re.I)}; held = {b.upper() for l in d.rows('*LOADCOMB') if '=' not in l for a, b in zip(F(l)[::3], F(l)[1::3]) if a.upper() == 'CS'}
+    return [n for n, t in C if t == 'CS' and not n.upper().startswith('PREST') and not (n.upper().startswith('CS ') and n[3:].upper() in twin) and own.get(n.upper(), 'DEAD LOAD') not in held]

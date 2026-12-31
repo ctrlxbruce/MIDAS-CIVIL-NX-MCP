@@ -11,7 +11,7 @@ set /p "SPAN=Span in metres (press Enter for the option chosen in the workbook):
 if not defined SPAN goto book
 echo.
 echo Girder:  press Enter for the optimised girder of this span
-echo          type 1 for the 1.8 m deep girder (24 to 32 m)
+echo          type 1 for the 1.8 m deep girder of the reference 30 m model (24 to 32 m)
 set /p "GIR=Girder: "
 if "%GIR%"=="1" goto fixed
 "%PY%" "program\make_mct.py" --span %SPAN%

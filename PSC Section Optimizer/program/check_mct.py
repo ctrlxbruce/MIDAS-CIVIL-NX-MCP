@@ -2,7 +2,7 @@
 It cannot replace the import in MIDAS Civil NX."""
 import json, math, os, re
 from psc_engine import *
-from irc_loads import wind, temperature, gradient
+from irc_loads import wind
 HERE = os.path.dirname(os.path.abspath(__file__))
 def parse(t):
     """list of (command, argument, data lines, continuation joined)"""
@@ -102,7 +102,7 @@ def check(t, M):
         elif k == 'ABNDR': gone += v[::2]
         elif k == 'ALOAD': alo += v[::2]; need(all(x == 'FIRST' or float(x) in steps for x in v[1::2]), 'load day is not a step of stage %s' % stg[-1])
     need(sorted(act) == sorted(names['*GROUP']), 'every group must start once in the stages'); need(sorted(gone) == sorted(names['*BNDR-GROUP']), 'boundary groups in the stages'); need(len(alo) == len(set(alo)) and set(alo) <= set(names['*LOAD-GROUP']), 'load groups in the stages')
-    CS_ = lambda c: 'CS '+c; PERM = ('Self Weight','WET CONC.','SIDL WC.1','SIDL CB.1','PREST.-LOAD.2'); grp = {}; rows_ = {}
+    PERM = ('Self Weight','WET CONC.','SIDL WC.1','SIDL CB.1','PREST.-LOAD.2'); grp = {}; rows_ = {}
     ld = [(k, a, d) for k, a, d in B]; ne = {}; cur = None; seen = []; sums = {}; used = set()
     for k, a, d in ld:
         if k == '*USE-STLD': cur = a; need(a in names['*STLDCASE'] and a not in seen, 'load case %s' % a); seen.append(a); continue
@@ -123,11 +123,19 @@ def check(t, M):
                 elif 'ELEMENT' not in l: used.add(v[4])
     need(seen == names['*STLDCASE'], 'load cases without loads: %s' % (set(names['*STLDCASE'])-set(seen))); need(used == set(names['*LOAD-GROUP']), 'load groups not used: %s' % (set(names['*LOAD-GROUP'])^used))
     stage_g = {'DL','wet conc.','SIDL CB','SIDL WC'}|{x for x in names['*LOAD-GROUP'] if x.startswith('PS-')}; 
-    for c in PERM: need(rows_.get(c) and rows_.get(c) == rows_.get(CS_(c)), 'static and stage loads differ: '+c); need(not grp.get(c, set()) & set(alo) and grp.get(CS_(c), {0}) <= set(alo), 'load group of %s: a static case must stay out of the stages' % c)
-    need(names['*STLDCASE'][-5:] == [CS_(c) for c in PERM], 'the CS load cases must be last in the list'); need(all(F(l)[2] in names['*STLDCASE'] for l in D('*STAGE-CTRL') if l.strip().startswith(('DL,', 'Erection'))) and {F(l)[2][:3] for l in D('*STAGE-CTRL') if l.strip().startswith(('DL,', 'Erection'))} == {'CS '}, 'stage control calls a static case')
+    for c in PERM: need(rows_.get(c), 'no loads in '+c); need(grp.get(c, {0}) <= set(alo), 'load group of %s is in no stage' % c)
+    need(names['*STLDCASE'][-5:] == list(PERM), 'the permanent cases must be last in the list'); need([F(l)[2] for l in D('*STAGE-CTRL') if l.strip().startswith(('DL,', 'Erection'))] == ['Self Weight','WET CONC.','SIDL WC.1'], 'stage control: DL, Erection Load 2 and 3')
+    # stages as in the reference model: cables one after the other before the slab, wet concrete, composite section 14 days later, barrier and wearing coat 14 days after that
+    sg_ = {}
+    for l in D('*STAGE'):
+        k, _, v = l.strip().partition('=')
+        if k == 'NAME': cur = F(v)[0]; sg_[cur] = {'t': float(F(v)[1])}
+        else: sg_[cur][k] = F(v)
+    n1_, n2_ = cab['n1'], cab['n2']; s1 = sg_['CS-1']; ps_ = ['PS-%d' % (i+1) for i in range(n1_+n2_)]; need(s1['AELEM'] == ['GIRDERS', '%g' % P['t1']] and s1['ALOAD'][:2] == ['DL', 'FIRST'] and s1['ALOAD'][2::2] == ps_[:n1_] and s1['ALOAD'][3::2] == s1['STEP'], 'stage CS-1: every cable needs its own step on the girder of %g days' % P['t1'])
+    need(sg_['CS-2']['ALOAD'] == ['wet conc.', 'FIRST'] and 'AELEM' not in sg_['CS-2'] and 'AELEM' in sg_['CS-3'] and sg_['CS-4']['ALOAD'] == ['SIDL CB', 'FIRST', 'SIDL WC', 'FIRST'] and sg_['CS-4']['t'] == 10000, 'stages CS-2 to CS-4'); need(('CS-3A' in sg_) == (n2_ > 0) and (P.get('stg', 1) == 2 or n2_ == 0), 'cables stressed after the slab')
     need(set(alo) == stage_g, 'permanent loads or cables missing in the stages: %s' % (stage_g ^ set(alo)))
     # crash barrier: nodal loads on one line of nodes per side; total, centre along the bridge and moment about the bridge axis must be those of the barrier
-    for c in ('SIDL CB.1', 'CS SIDL CB.1'):
+    for c in ('SIDL CB.1',):
         for sg in (-1, 1):
             r = [x for x in ne.get(c, []) if x[1]*sg > 0]; w_ = P['gc']*.295625*M['Lg']; f_ = -sum(x[2] for x in r); need(len({x[1] for x in r}) == 1 and abs(f_-w_) < .001*w_, 'crash barrier %s: %.2f kN on the nodes, expected %.2f' % (c, f_, w_)); need(abs(sum(x[0]*x[2] for x in r)/-f_/1000+M['Lg']/2-M['Lg']) < .002 if r else False, 'crash barrier not even along the bridge')
             need(abs(sum(x[2]*x[1]+x[3] for x in r)/-(w_*1000)-sg*(P['B']/2-.16889)) < .002, 'crash barrier is not at its centre of mass')
@@ -140,13 +148,13 @@ def check(t, M):
     if M['L'] > 40 or P['Hd'] > 20: w_ = wind(P, M['H'], W, M['L']); q0, q1_, q2, al = w_['Pz'], w_['Pz1'], w_['wTL']/2.4, .38          # long spans: hourly mean x gust factor may govern; taken from the load module
     else: al = .25
     T0, T1_, TL = q0*a_*cd(a_)*Lg, q1_*a_*cd(max(a_, 3))*Lg, q2*2.4*Lg
-    WN = (('Transverse Wind Load (Str.)','GY',T0), ('Longitudnal Wind Load (Str.)','GX',al*T0), ('Uplift Wind Load (Str.)','GZ',q0*.9*W*Lg), ('Trans. Wind with LL (Str.)','GY',T1_), ('Long. Wind with LL (Str.)','GX',al*T1_), ('Uplift Wind with LL (Str.)','GZ',q1_*.9*W*Lg), ('Transverse Wind Load (LL)','GY',TL), ('Longitudnal Wind Load (LL)','GX',al*TL)); M['wind'] = {c: v for c, _, v in WN}
+    T0 = max(T0, T1_); WN = (('Transverse Wind Load (Str.)','GY',T0), ('Longitudnal Wind Load (Str.)','GX',al*T0), ('Uplift Wind Load (Str.)','GZ',max(q0, q1_)*.9*W*Lg), ('Transverse Wind Load (LL)','GY',TL), ('Longitudnal Wind Load (LL)','GX',al*TL)); M['wind'] = {c: v for c, _, v in WN}
     # temperature: rise and fall, and the strips of the gradient joined without a jump
-    tr_ = {a: {float(F(l)[1]) for l in d} for (a, k, d) in ((x[0], x[1], x[2]) for x in zip([a for k, a, _ in B if k == '*USE-STLD'], ['*ELTEMPER']*2, [d for k, a, d in B if k == '*ELTEMPER']))}; dl_ = 10 if P['Tmx']-P['Tmn'] > 20 else 5; half_ = (P['Tmx']-P['Tmn'])/2+dl_
-    need(sorted(len(v) for v in tr_.values()) == [1, 1] and abs(min(tr_['Temp. Rise'])-half_-4) < .001 and abs(min(tr_['Temp. Fall'])+half_) < .001, 'uniform temperature')
+    tr_ = {a: {float(F(l)[1]) for l in d} for (a, k, d) in ((x[0], x[1], x[2]) for x in zip([a for k, a, _ in B if k == '*USE-STLD'], ['*ELTEMPER']*2, [d for k, a, d in B if k == '*ELTEMPER']))}
+    need(sorted(len(v) for v in tr_.values()) == [1, 1] and abs(min(tr_['Temp. Rise'])-P['Tup']) < .001 and abs(min(tr_['Temp. Fall'])+P['Tdn']) < .001, 'uniform temperature')
     for c_, sg in (('+ve TPG', 1), ('-ve TPG', -1)):
         r = [[float(v[i]) for i in (7, 9, 10, 11)] for v in (F(l) for a, k, d in [(a, k, d) for (k0, a, _), (k, _, d) in zip(B, B[1:]) if k0 == '*USE-STLD' and a == c_] for l in d if 'ELEMENT' in l)]; r = r[:next((i for i, x in enumerate(r) if i and x[0] == 0), len(r))]
-        need(r[0][0] == 0 and abs(r[-1][1]-M['H']*1000) < .2 and all(abs(p[1]-q[0]) < .2 and p[3] == q[2] for p, q in zip(r, r[1:])) and all(sg*x >= 0 for q in r for x in q[2:]) and sg*r[0][2] <= (17.8 if sg > 0 else 10.6)+1e-9, 'temperature gradient '+c_)
+        need(r[0][0] == 0 and abs(r[-1][1]-M['H']*1000) < .2 and all(abs(p[1]-q[0]) < .2 and p[3] == q[2] for p, q in zip(r, r[1:])) and all(sg*x >= 0 for q in r for x in q[2:]) and sg*r[0][2] == (17.8 if sg > 0 else 10.6) and all(abs(float(gradT(M['H'], x[i]/1000, sg < 0))-x[i+2]) < .01 for x in r for i in (0, 1)), 'temperature gradient '+c_)
     for c, d, v in WN+(('WET CONC.','GZ',-(P['ts']*W*P['gc']*Lg+dia)), ('SIDL WC.1','GZ',-P['twc']*P['gwc']*(W-2*P['kb'])*Lg), ('Braking','GX',K['br'])):
         got = sums.get((c, d), 0); need(abs(got-v) <= .0005*abs(v)+.01, '%s total %.2f kN, expected %.2f' % (c, got, v))
     q1 = 0.0
@@ -176,7 +184,7 @@ def check(t, M):
             k_ = (cov, x); cov = min(cov, z[i]-f_/2, width(s, max(z[i]-f_/2, 0), bw)/2-abs(y[i])-f_/2, width(s, z[i]+f_/2, bw)/2-abs(y[i])-f_/2, s['D']-z[i]-f_/2); at = (float(x), c+1, float(y[i]), float(z[i])) if cov < k_[0] else at
             for y2, z2 in C[:c]: gg = math.hypot(y[i]-y2[i], z[i]-z2[i])-f_; gap = min(gap, gg); gm = min(gm, gg) if uu <= .5 else gm
     need(cov > cv-.0005, 'cover to sheath %.0f mm' % (cov*1000)); need(gap > min(f_, .05)-.0005 and gm > f_-.0005, 'clear gap between sheaths %.0f mm' % (gap*1000)); need(worst < .004, 'cable is %.1f mm off the design parabola' % (worst*1000))
-    fo = [float(F(l)[3]) for k, a, d in B if k == '*TDN-PRESTRESS' for l in d]; need(len(fo) == 2*len(T) and all(abs(v-P['jack']*P['fpk']*cab['ns']*P['a1']/1000) < .1 for v in fo), 'jacking force'); need({F(l)[0] for k, a, d in B if k == '*TDN-PRESTRESS' for l in d} == {l.strip()[5:].split(',')[0] for l in pf if 'NAME=' in l}, 'cable names')
+    fo = [float(F(l)[3]) for k, a, d in B if k == '*TDN-PRESTRESS' for l in d]; need(len(fo) == len(T) and all(abs(v-P['jack']*P['fpk']*cab['ns']*P['a1']/1000) < .1 for v in fo), 'jacking force'); need({F(l)[0] for k, a, d in B if k == '*TDN-PRESTRESS' for l in d} == {l.strip()[5:].split(',')[0] for l in pf if 'NAME=' in l}, 'cable names')
     pt_ = F(D('*TDN-PROPERTY')[0]); need(abs(float(pt_[3])-cab['ns']*P['a1']) < .1, 'cable area')
     # ---- bars inside the concrete, steel against the need
     rb = {}; 
@@ -213,18 +221,21 @@ def check(t, M):
             if go: mv[cur] = (v[3], lg.get(v[4])); need(len(v) == 5 and v[0] == '1', 'moving case '+cur); continue
             ys = sorted(M['Y'][M['n']//2]-lane[x][0][1]/1000 for x in v[4:]); w, c = hw[v[3]]
             need(max(abs(ys[0]), abs(ys[-1]))+w/2+c <= cw+.002, 'vehicle too close to the kerb in '+cur); need(all(b-a-w >= (min(1.2, max(.4, 2*cw-4.9)) if v[3] == 'Class A' else 1.2)-.002 for a, b in zip(ys, ys[1:])), 'vehicles too close together in '+cur)
+    im_ = 4.5/(6+M['L']); need(all(abs(x[2]-(.0001 if a.startswith('SV') else im_)) < 6e-5 for a, v in lane.items() for x in v), 'impact factor must be the added part %.4f' % im_)      # MIDAS adds it to 1
     need(set(lane) == {x for l in D('*MVLDCASE(ID)') if 'NAME=' not in l for x in F(l)[4:]}, 'a lane is not used'); need(F(D('*PERFORM-ANAL-ENTRY')[0])[2:] == [str(i+1) for i in range(len(mc))] and list(mc.values()) == list(range(1, len(mc)+1)), 'moving cases and the analysis list')
     # ---- spectrum, modes, combinations
+    need(F(D('*ANAL-CTRL')[0])[7] == 'YES', 'local axis of tapered sections (*ANAL-CTRL, field 8) must be YES'); need(int(F(D('*EIGEN-CTRL')[0])[1]) == 150, 'number of modes')
     fn = {F(l.strip()[5:])[0] for l in D('*SFUNCTION') if 'FUNC=' in l}; nm = int(F(D('*EIGEN-CTRL')[0])[1]); rs = [F(l)[0][5:] for l in D('*SPLDCASE') if 'NAME=' in l]; rows = D('*SPLDCASE'); need(all(rows[4*i+2].strip() in fn and rows[4*i+3].count('YES') == nm for i in range(len(rs))), 'spectrum function or number of modes')
-    # stage loads must keep a type other than CS: a CS case exists only as a stage result and MIDAS stops the import when a combination calls it as ST
-    lt = {F(l)[0]: F(l)[1] for l in D('*STLDCASE')}; ONE = ('Self Weight','WET CONC.','SIDL WC.1','SIDL CB.1','PREST.-LOAD.2'); need([lt.get(c) for c in ONE] == ['D','D','DW','DC','PS'] and {c for c, t_ in lt.items() if t_ == 'CS'} == {CS_(c) for c in ONE}, 'type of the permanent load cases'); cb = {}; fac = {}
-    need(all(r[-1][7] == '0' if r[0][1] == 'COMPOSITE' else r[1][6] == '0' for r in sc.values() if r[0][1] != 'DBUSER'), 'slab weight counted twice: Dgd/Dsb must be 0'); m_ = M['q']['st'][-1]; rt = m_['Pf']/m_['P0']; need(.6 < rt < .95, 'long-term prestress ratio %.3f' % rt)
+    # permanent loads: type as in the reference (self weight D, the others CS); the combinations take them from the stages
+    lt = {F(l)[0]: F(l)[1] for l in D('*STLDCASE')}; ONE = ('Self Weight','WET CONC.','SIDL WC.1','SIDL CB.1','PREST.-LOAD.2'); need([lt.get(c) for c in ONE] == ['D','CS','CS','CS','CS'] and sum(v == 'CS' for v in lt.values()) == 4, 'type of the permanent load cases'); cb = {}; fac = {}
+    CSR = ('DL','Erection Load 2','Dead Load','Erection Load 3'); SEC_ = ('Tendon Secondary','Creep Secondary','Shrinkage Secondary')
+    need(all(r[-1][7] == '0' if r[0][1] == 'COMPOSITE' else r[1][6] == '0' for r in sc.values() if r[0][1] != 'DBUSER'), 'slab weight counted twice: Dgd/Dsb must be 0')
     for l in D('*LOADCOMB'):
         v = F(l)
         if v[0].startswith('NAME='): cur = v[0][5:]; need(cur not in cb and len(cur) <= 20, 'combination name '+cur); cb[cur] = []; ty = v[4]
         else:
             for a, b, c in zip(v[::3], v[1::3], v[2::3]):
-                src = {'ST': {c for c, t in lt.items() if t != 'CS'}, 'MV': mc, 'RS': rs, 'CBC': [x for x in cb if x != cur]}.get(a, []); need(b in src, 'combination %s uses %s %s, which is not defined before it' % (cur, a, b)); need((a, b) not in cb[cur], 'combination %s repeats %s' % (cur, b)); cb[cur].append((a, b)); fac[cur, b] = float(c)
+                src = {'ST': {c for c, t in lt.items() if t not in ('CS', 'D')}, 'CS': CSR+('Tendon Primary',)+SEC_, 'MV': mc, 'RS': rs, 'CBC': [x for x in cb if x != cur]}.get(a, []); need(b in src, 'combination %s uses %s %s, which is not defined before it' % (cur, a, b)); need((a, b) not in cb[cur], 'combination %s repeats %s' % (cur, b)); cb[cur].append((a, b)); fac[cur, b] = float(c)
     if go:                         # each arrangement: the shares must give back the number of vehicles and their position across the deck, and the vehicles must fit between the kerbs
         VN = {'A': 'Class A', 'R': 'Class 70R', 'SV': 'Special Vehicle'}; at_ = [a for c in ('LL-NORM', 'LL-SV') for _, a in cb.get(c, [])]; need(sorted(at_) == sorted(a[0] for a in M['arr']), 'live load arrangements'); need(all((c in at_) == any(a == 'MV' for a, _ in r) for c, r in cb.items()), 'a girder live load case is used outside the arrangements'); need(all(fac[c, a] == 1 for c in ('LL-NORM', 'LL-SV') for _, a in cb.get(c, [])), 'factor of an arrangement')
         for nm_, red, vs, _ in M['arr']:
@@ -233,15 +244,23 @@ def check(t, M):
                 y_ = [y for u, y in vs if u == t]; r = [(M['Y'][mv[b][1]], fac[nm_, b]) for a, b in cb[nm_] if mv[b][0] == VN[t]]; need(abs(sum(f for _, f in r)-red*len(y_)) < 1e-4 and abs(sum(y*f for y, f in r)-red*sum(y_)) < 1e-3, 'live load lost, doubled or moved in '+nm_)
             v = sorted((y, hw[VN[t]]) for t, y in vs); need(all(abs(y)+w/2+c <= cw+.002 for y, (w, c) in v), 'vehicle too close to the kerb in '+nm_); need(all(b[0]-a[0]-(a[1][0]+b[1][0])/2 >= (min(1.2, max(.4, 2*cw-4.9)) if a[1][0] == b[1][0] == 2.3 else 1.2)-.002 for a, b in zip(v, v[1:])), 'vehicles too close together in '+nm_)
     for c, r in cb.items():
-        w = [b for a, b in r if a == 'ST' and b in ONE]
-        if re.match(r'(U|R|F)\d|QP', c): need(sorted(w) == sorted(ONE[:4] if c[0] == 'U' else ONE), 'permanent loads or prestress in '+c); need(c[0] == 'U' or abs(fac.get((c, 'PREST.-LOAD.2'), 0)-(1.1 if c.endswith('PMAX') else .9)*rt) < 1e-3, 'prestress factor in '+c)
+        w = [b for a, b in r if a == 'CS']
+        if re.match(r'(U|R|F)\d|QP', c):
+            u_ = c[0] == 'U'; mn = c == 'U8-EQ-MIN'; need(w == list(CSR)+([] if u_ else ['Tendon Primary'])+list(SEC_), 'permanent loads or prestress in '+c); need([fac[c, x] for x in CSR] == ([1]*4 if mn else [1.35, 1.35, 1.35, 1.75] if u_ else [1, 1, 1, 1.2]), 'factors of the permanent loads in '+c)
+            need(all(fac[c, x] == (1 if u_ else 1.1 if c.endswith('PMAX') else .9) for x in w if x.startswith('Tendon')) and all(fac[c, x] == 1 for x in SEC_[1:]), 'prestress factor in '+c)
         else: need(not w, 'permanent load in '+c)
-        need(not any(a == 'RS' for a, _ in r) or len(w) == 4, 'earthquake without permanent load in %s: MIDAS would design it on its own' % c)
-    fz_ = lambda c: {y for a, b in cb[c] for y in ([b]+list(fz_(b)) if a == 'CBC' else [b])}; need(not any(re.match(r'U\d|ULS', c) and {'+ve TPG', '-ve TPG'} & fz_(c) for c in cb) and any(c[0] in 'RF' and '+ve TPG' in fz_(c) for c in cb), 'temperature gradient belongs in SLS, not in ULS')
+    # the combinations are those of the reference: same names in the same order, same members and factors; only the live load members follow the lanes
+    tp, k_ = {}, None
+    for l in open(os.path.join(HERE, 'mct_template.txt'), encoding='cp1252').read().split('*LOADCOMB')[1].split('\n*')[0].split('\n')[1:]:
+        v = F(l)
+        if l.strip().startswith(';') or not l.strip(): continue
+        if v[0].startswith('NAME='): k_ = v[0][5:]; tp[k_] = []
+        else: tp[k_] += [(a, b, float(c)) for a, b, c in zip(v[::3], v[1::3], v[2::3])]
+    sv_ = any(x.startswith(('LL-SV', 'SV ')) or 'SV' in x for x in mc); tp = {k: [x for x in v if sv_ or '-SV' not in x[1]] for k, v in tp.items() if sv_ or '-SV' not in k}; mine = {k: [(a, b, fac[k, b]) for a, b in v] for k, v in cb.items() if not re.match('LL-(MIX|ARR)', k)}
+    need(list(mine) == list(tp) and all(mine[k] == v for k, v in tp.items() if k not in ('LL-NORM', 'LL-SV')), 'combinations differ from the reference model: %s' % [k for k in set(tp)|set(mine) if tp.get(k) != mine.get(k) and k not in ('LL-NORM', 'LL-SV')][:4])
     need(all((r[0][3:10] == ['CT', '0', '1', '0', '0', '1', '%g' % (-P['ts']*1000)]) == (r[0][2] == 'Diaphragm') for r in sc.values() if r[0][1] == 'DBUSER'), 'diaphragms must hang under the slab')
-    for u in ('U7', 'U10'):
-        e_ = [c for c in cb if re.match(u+'-EQ[LTV][1-8]$', c)]; sg = {tuple(fac[c, r] for r in ('EQ-L', 'EQ-T', 'EQ-V')) for c in e_}
-        need(len(sg) == 24 and all(sorted(map(abs, x)) == [.45, .45, 1.5] for x in sg) and {('CBC', c) for c in e_} <= set(cb['ULS-ENV']), 'seismic directions of '+u)
+    sg = {tuple(fac.get((c, r), 0) for r in ('EQ-L', 'EQ-T', 'EQ-V')) for _, c in cb['EQ']}; need(len(sg) == 24 and all(sorted(map(abs, x)) == [.3, .3, 1] for x in sg) and fac['U7-EQ', 'EQ'] == fac['U8-EQ-MIN', 'EQ'] == 1.5, 'seismic directions')
+    need(M['hog'][0] >= M['hog'][1], 'top bars: hogging by the vertical earthquake alone %.0f kNm, resistance %.0f' % M['hog'][::-1])
     # ---- torsion steel and sideways bending of the girder by the cables of each stage (bare girder, stresses of the engine + Mz)
     for l1, l2 in zip(D('*REBAR-PSC'), D('*REBAR-PSC')[1:]):
         if l1.strip().startswith('SECT='):
@@ -250,12 +269,8 @@ def check(t, M):
     for x in np.linspace(P['Ls'], M['Lg']-P['Ls'], 161):
         a_ = min(x, M['Lg']-x); bw_ = bwe(s)+(s['bw']-bwe(s))*min(max((a_-P['Ls'])/P['Lt'], 0), 1); mz = iv('P1i', x)/cab['n1']*abs(sum(spline([(p[0], p[1]) for p in pt], [x])[0] for pt in M['pts'][:cab['n1']])); lo_ = min(iv('t_t', x)-mz*s['bt']/2/pr_(bw_)/1000, iv('t_b', x)-mz*s['bb']/2/pr_(bw_)/1000); M['tx'] = float(x) if lo_ < low else M.get('tx'); low = min(low, lo_)
     need(low >= -fctm(M['q']['fck1']), 'transfer: tension %.2f MPa at a flange tip, cables pull the girder sideways' % low); M['tip'] = low
-    # wind of the loaded deck only with live load, wind of the empty deck only without it
-    fl_ = lambda c: {y for a, b in cb[c] for y in ([(a, b)]+list(fl_(b)) if a == 'CBC' else [(a, b)])}
-    for c in cb:
-        if re.match(r'(U|R|F)\d', c): z = fl_(c); l_ = any(a == 'MV' for a, _ in z); need(not ({('ST', 'Trans. Wind with LL (Str.)')} <= z and not l_) and not ({('ST', 'Transverse Wind Load (Str.)')} <= z and l_), 'wind with / without live load mixed in '+c)
-    flat = lambda c: {y for a, b in cb[c] for y in ([(a, b)]+list(flat(b)) if a == 'CBC' else [(a, b)])}; top = set().union(*[flat(c) for c in ('ULS-ENV','SLS-RARE','SLS-FREQ','SLS-QP')]); need({('MV', m) for m in mc} <= top and {('RS', r) for r in rs} <= top, 'a live load or seismic case is in no design combination'); need({('ST', x) for x in names['*STLDCASE'] if lt[x] != 'CS' and x not in ('Self Weight','WET CONC.','SIDL WC.1','SIDL CB.1','PREST.-LOAD.2','LL Seis Mass')} <= top, 'a static case is in no design combination'); need(all(v for v in cb.values()), 'empty combination')
+    flat = lambda c: {y for a, b in cb[c] for y in ([(a, b)]+list(flat(b)) if a == 'CBC' else [(a, b)])}; top = set().union(*[flat(c) for c in ('ULS-ENV','SLS-RARE','SLS-FREQ','SLS-QP')]); need({('MV', m) for m in mc} <= top and {('RS', r) for r in rs} <= top, 'a live load or seismic case is in no design combination'); need({('ST', x) for x in names['*STLDCASE'] if lt[x] not in ('CS', 'D') and x != 'LL Seis Mass'} <= top, 'a static case is in no design combination'); need(all(v for v in cb.values()), 'empty combination')
     cp = [int(l.strip()[4:].split(',')[0]) for l in D('*CPOSECT4CS') if 'SEC=' in l]; need(sorted(cp) == sorted(rb), 'stage composite sections'); need(D('*REBAR-PSC') == D('*DGN-REBAR-PSC') and D('*SECTION') == D('*DGN-SECT') and D('*SECTION MANAGER-REBAR') == D('*SECTION MANAGER-REBAR DESIGN'), 'design copies differ')
     info.append('%d nodes, %d elements, %d cables, %d lanes, %d moving cases, %d combinations' % (len(nd), len(el), len(T), len(lane), len(mc), len(cb))); M['at'] = at; info.append('Cover to sheath %.0f mm, clear gap %.0f mm, cable within %.1f mm of the design parabola' % (cov*1000, gap*1000, worst*1000))
     info.append('Wind on the whole deck, kN: '+', '.join('%s %.1f' % x for x in M['wind'].items()))
-    info.append('Total reactions to compare in MIDAS, kN: Self Weight %.0f, WET CONC. %.0f, SIDL CB.1 %.0f, SIDL WC.1 %.0f' % (tot['sw'], tot['wet'], tot['cb'], tot['wc'])); return bad, info
+    info.append('Total reactions to compare in MIDAS, kN: Self Weight %.0f, WET CONC. %.0f, SIDL CB.1 %.0f, SIDL WC.1 %.0f. In the stage results (CS): DL %.0f, Erection Load 2 (wet slab) %.0f, Erection Load 3 (wearing coat) %.0f, Dead Load (barrier) %.0f' % (tot['sw'], tot['wet'], tot['cb'], tot['wc'], tot['sw'], tot['wet'], tot['wc'], tot['cb'])); return bad, info

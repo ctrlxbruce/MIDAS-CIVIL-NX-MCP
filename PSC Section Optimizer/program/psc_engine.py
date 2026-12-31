@@ -26,12 +26,13 @@ INPUTS = {
   'gwc':  (22.0, 'kN/m3', 'Bituminous wearing coat, IRC:6-2017 cl. 203', 'Code'),
   'fyk':  (550.0,'MPa', 'Untensioned steel grade', 'Adopted'),
   'fyw':  (500.0,'MPa', 'Cap on fyk of shear steel, IRC:112-2020 cl. 10.3.3.2', 'Code'),
-  'fpk':  (1860.0,'MPa','Strand tensile strength', 'Adopted'),
-  'a1':   (140.0,'mm2', 'Nominal area of one 15.2 mm strand, IRC:112-2020 Table 18.4 Class II', 'Code'),
+  'fpk':  (1863.26,'MPa','Strand tensile strength, as in the reference 30 m MIDAS model (IS 14268: 1860)', 'Given'),
+  'fpy':  (1569.06,'MPa','Strand 0.1 % proof stress, as in the reference 30 m MIDAS model (0.87 fpk = 1621 by IRC:112-2020 cl. 6.3.5)', 'Given'),
+  'a1':   (138.7,'mm2', 'Area of one 15.2 mm strand, as in the reference 30 m MIDAS model (IRC:112-2020 Table 18.4: 140)', 'Given'),
   'Ep':   (195.0,'GPa', 'Strand modulus, IRC:112-2020 cl. 6.3.5', 'Code'),
   'S':    (0.25, '', 'Cement coefficient, ordinary Portland cement, IRC:112-2020 cl. 6.4.2.2', 'Code')},
  'Prestress and losses': {
-  'jack': (0.75, 'x fpk', 'Jacking stress, both ends', 'Adopted'),
+  'jack': (0.75, 'x fpk', 'Jacking stress, both ends, as in the reference 30 m MIDAS model', 'Given'),
   'mu':   (0.20, '1/rad', 'Friction, galvanised sheath, IRC:112-2020 Table 7.1', 'Code'),
   'kw':   (0.0030,'1/m', 'Wobble, galvanised sheath, IRC:112-2020 Table 7.1', 'Code'),
   'slip': (6.0,  'mm', 'Anchorage draw-in; confirm with prestressing supplier', 'ASSUMED'),
@@ -45,11 +46,12 @@ INPUTS = {
   'ea2':  (0.23, 'm', 'Anchor centre to side face for 13 to 19 strands; confirm with supplier', 'ASSUMED'),
   'ez2':  (0.30, 'm', 'Anchor centre to soffit / girder top for 13 to 19 strands; confirm with supplier', 'ASSUMED'),
   'rel':  (2.5,  '%', '1000 h relaxation at 0.7 fpk, low relaxation strand, IRC:112-2020 Table 6.2', 'Code'),
-  'RH':   (65.0, '%', 'Average relative humidity', 'ASSUMED')},
+  'RH':   (70.0, '%', 'Average relative humidity, as in the reference 30 m MIDAS model', 'Given')},
  'Construction timing': {
-  't1':   (14.0, 'days', 'Girder age at stage 1 stressing', 'ASSUMED'),
-  't2':   (28.0, 'days', 'Girder age when the deck slab is cast', 'ASSUMED'),
-  't3':   (56.0, 'days', 'Girder age at stage 2 stressing (if any), barrier and wearing coat', 'ASSUMED')},
+  'stg':  (1,    '', 'Stressing stages: 1 = all cables before the deck slab, as in the reference 30 m MIDAS model;  2 = part of the cables after the slab', 'Given'),
+  't1':   (28.0, 'days', 'Girder age at stressing (stage 1), as in the reference 30 m MIDAS model', 'Given'),
+  't2':   (29.0, 'days', 'Girder age when the deck slab is cast, as in the reference 30 m MIDAS model', 'Given'),
+  't3':   (57.0, 'days', 'Girder age at barrier and wearing coat, and at stage 2 stressing if any, as in the reference 30 m MIDAS model', 'Given')},
  'End block': {
   'Ls':   (1.5,  'm', 'Length of thick web from girder end', 'Adopted'),
   'Lt':   (1.5,  'm', 'Length of web taper', 'Adopted')},
@@ -68,8 +70,8 @@ INPUTS = {
   'hill': (1,    '', 'Valley with funnelling or lee side of a hill, wind speed x 1.2: 1 = yes, 0 = no, IRC:6 cl. 209, Amendment 10', 'ASSUMED'),
   'Hd':   (10.0, 'm', 'Top of the deck above the lowest ground or water, IRC:6 cl. 209, Amendment 10', 'ASSUMED'),
   'terr': (2,    '', 'Terrain category: 1 = sea coast, flat plain; 2 = open land, scattered obstructions; 3 = towns, woods; 4 = centres of large cities, IRC:6 cl. 209, Amendment 10', 'ASSUMED'),
-  'Tmx':  (32.4, 'C', 'Highest shade air temperature, IRC:6-2017 Annexure F', 'ASSUMED'),
-  'Tmn':  (-12.2,'C', 'Lowest shade air temperature, IRC:6-2017 Annexure F', 'ASSUMED'),
+  'Tup':  (25.0, 'C', 'Uniform temperature rise, as in the reference 30 m MIDAS model; by IRC:6 cl. 215 it is half the range of shade temperature + 10 + 4 at the site', 'Given'),
+  'Tdn':  (25.0, 'C', 'Uniform temperature fall, as in the reference 30 m MIDAS model; by IRC:6 cl. 215 it is half the range of shade temperature + 10 at the site', 'Given'),
   'zone': (4,    '', 'Seismic zone: 2, 3, 4 or 5, IRC:6-2017 Table 16', 'ASSUMED'),
   'soil': (2,    '', 'Soil type: 1 = hard, 2 = medium, 3 = soft, IRC:6-2017 cl. 218.5.1', 'ASSUMED'),
   'Ieq':  (1.2,  '', 'Seismic importance factor, IRC:6-2017 Table 19', 'ASSUMED'),
@@ -87,8 +89,8 @@ def defaults(): return {k: v[0] for g in INPUTS.values() for k, v in g.items()}
 # ------------------------------------------------------------------ search space (all in m)
 SPACE = dict(bt=(.65,.75,.85,1.0,1.2), bb=(.65,.75,.85,.95), tb=(.20,.25,.30), bw=(.30,.35), tf=(.15,.20), strands=(10,12), nmax=9, n2max=2, grades=(45.0,50.0))
 LONG = dict(SPACE, bt=(1.0,1.2,1.4), bb=(.75,.85,.95,1.05), tb=(.20,.25,.30,.35), strands=(12,15,19), nmax=8, n2max=3, grades=(50.0,55.0,60.0))   # used above 35 m
-MID = dict(SPACE, bt=(.75,.85,1.0,1.2), bb=(.75,.85,.95), strands=(12,15,19), nmax=7, grades=(50.0,55.0))      # 30 to 35 m
-def space(P): return LONG if P['Lee'] > 35 else MID if P['Lee'] > 30 else SPACE
+MID = dict(SPACE, bt=(.75,.85,1.0,1.2), bb=(.75,.85,.95), strands=(12,15,19), nmax=7, grades=(50.0,55.0))      # above 30 to 35 m, and 30 m with the Special Vehicle
+def space(P): S_ = LONG if P['Lee'] > 35 else MID if P['Lee'] > 30 or (P['Lee'] == 30 and P['SV']) else SPACE; return S_ if P.get('stg', 1) == 2 else dict(S_, n2max=0)
 def unit(P, ns): return P if ns <= 12 else dict(P, phi=P['phi2'], sa=P['sa2'], ea=P['ea2'], ez=P['ez2'])       # sheath and anchor sizes for the cable
 DIA = .20   # the diaphragms end this far above the girder soffit
 CB_A = .295625   # m2, crash barrier of IRC:5-2015 Fig. 2
@@ -277,6 +279,7 @@ def layout(P, s, n1, n2, full=False, us=None):
     Then the clear gap between all sheaths is checked along the girder (cl. 15.3.1). full=True also gives the sideways positions, at the positions us if given (0 = midspan, rising to 1 = girder end)."""
     f, c = P['phi'], P['cov']; D = s['D']; y = c+f/2; mid = []; ym = []; n = n1+n2
     if n > NCM: return None
+    if P.get('row'): return one_row(P, s, n, full, us)
     while len(mid) < n:
         w = min(width(s, max(y-f/2,0)), width(s, y+f/2)); k = int((w-2*c-f)/(2*f)+1e-9)+1
         if w < 2*c+f-1e-9 or y > .6*D: return None
@@ -295,6 +298,14 @@ def layout(P, s, n1, n2, full=False, us=None):
         for i in range(1, n):
             for k in range(max(0, i-5), i): gap = min(gap, math.hypot(ys[i]-ys[k], zs[i]-zs[k])-need)
     if full: return mid, end, path, gap, np_
+    return (mid, end) if gap >= -1e-6 else None
+def one_row(P, s, n, full, us):
+    """cables of the reference 30 m model: one vertical row in the middle of the web. Midspan 192 mm apart, the lowest P['row'] m above the soffit; ends 350 mm apart, centred on the girder depth"""
+    f, D = P['phi'], s['D']; g = max(.192, 2*f); e = max(min(.35, (D-2*P['ez'])/max(n-1, 1)), P['sa']) if n > 1 else 0; y1 = max(P['row'], P['cov']+f/2); y0 = math.floor((D-e*(n-1))/2*100+1e-6)/100
+    mid = [round(y1+g*i, 4) for i in range(n)]; end = [round(y0+e*i, 4) for i in range(n)]
+    if D < 2*P['ez']+e*(n-1)-1e-9 or y0 < P['ez']-1e-9 or bwe(s) < 2*P['ea']-1e-9 or s['bw'] < f+2*P['cov']-1e-9 or mid[-1] > .6*D: return None
+    L = P['Lee']-2*P['off']; path = [(u, [0.0]*n, [a+(b-a)*u*u for a, b in zip(mid, end)]) for u in us or stations(P, L)]; gap = min([z[i]-z[i-1]-(2*f if u <= .5 else f+min(f, .05)) for u, _, z in path for i in range(1, n)] or [9.])
+    if full: return mid, end, path, gap, 0
     return (mid, end) if gap >= -1e-6 else None
 def pairs(P, D, n): return max(0, n-int((D-2*P['ez'])/P['sa']+1e-9)-1)        # anchor levels that need two anchors side by side
 def bwe(s): return min(s['bb'], s['bt'])
@@ -344,7 +355,7 @@ def evaluate(P, s, cab, DF, full=False, quick=False):
     def add(k, ok, val, lim): 
         v = chk.get(k); w = -val if lim == 0 else val/lim
         if v is None or (v[0] and not ok) or (v[0] == ok and w > v[3]): chk[k] = (ok, val, lim, w)
-    fcd = .67*fck/1.5; fcs = .67*P['fcks']/1.5; fpd = .87*P['fpk']/1.15
+    fcd = .67*fck/1.5; fcs = .67*P['fcks']/1.5; fpd = P['fpy']/1.15
     for x in X:
         endx = x == 0; A, yb, I = pe if endx else pm; Ac, yc, Ic = Ce if endx else Cm; q = {'x': x}
         z = lambda y: (y-yb)/I; zc = lambda y: (y-yc)/Ic
@@ -359,7 +370,7 @@ def evaluate(P, s, cab, DF, full=False, quick=False):
             F.append([f*(b-a), yy, sl, b-a, pmax, lset])
         P1, y1, s1 = F[0][:3]; e1 = yb-y1; k1 = n1; q['P0'] = sum(f_[0] for f_ in F)      # after friction and anchor slip only
         sc = (P1/A+P1*e1*e1/I-Msw*e1/I)/1000; es1 = (k1-1)/(2*k1)*Ep/E1*sc*Ap*1000*k1; P1 -= es1
-        pm_ = max(f_[4] for f_ in F)/Ap/1000; add('Strand stress after transfer (cl. 7.9.2(3))', pm_ <= min(.75,.85*.87)*P['fpk'], pm_, min(.75,.85*.87)*P['fpk']); add('Jacking stress (cl. 7.9.2(1))', P['jack'] <= .9*.87+1e-9, P['jack']*P['fpk'], .9*.87*P['fpk'])
+        pm_ = max(f_[4] for f_ in F)/Ap/1000; add('Strand stress after transfer (cl. 7.9.2(3))', pm_ <= min(.75*P['fpk'], .85*P['fpy']), pm_, min(.75*P['fpk'], .85*P['fpy'])); add('Jacking stress (cl. 7.9.2(1))', P['jack']*P['fpk'] <= .9*P['fpy']+1e-6, P['jack']*P['fpk'], .9*P['fpy'])
         t_b = (P1/A+(P1*e1-Msw)*yb/I)/1000; t_t = (P1/A-(P1*e1-Msw)*(D-yb)/I)/1000
         q.update(P1i=P1, y1=y1, Msw=Msw, Msl=Msl, Mcb=Mcb, Mwc=Mwc, t_b=t_b, t_t=t_t)
         add('Transfer: compression (A6-3.3)', max(t_b,t_t) <= .48*f1, max(t_b,t_t), .48*f1); add('Transfer: tension (A6-3.3)', min(t_b,t_t) >= -fctm(f1), min(t_b,t_t), -fctm(f1))
