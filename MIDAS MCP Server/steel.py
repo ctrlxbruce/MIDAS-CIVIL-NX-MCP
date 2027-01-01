@@ -7,10 +7,10 @@ import bridge as b, loads
 from core import Strict
 from midas_client import MidasError
 Pos = b.Pos; Sec = Union[b.Section, str]; Mat = Union[b.Material, str]
-class Member(Strict): section: Sec; material: Mat; angle: Annotated[float, Field(ge=-360, le=360, description='Beta angle')] = 0
+class Member(Strict): section: Sec; material: Mat; angle: Annotated[float, Field(ge=-360, le=360, description='Beta angle. 0 = depth upright, in vertical members along global X (along the bridge); 90 turns it across')] = 0
 class Common(Strict):
     name: Annotated[str, Field(min_length=1, max_length=8, pattern=r'^[\w -]+$')]; span: Pos; panels: Annotated[int, Field(ge=4, le=60, description='Even number')]; width: Annotated[float, Field(gt=0, description='Between the two trusses, ribs or main girders, centre to centre, m')]; height: Annotated[float, Field(gt=0, description='Centre to centre of the chords; arch: rise, m')]
-    bearings: b.Bearing; cross_beam: Member; stringers: Optional[Member] = None; stringer_offsets: Annotated[list[float], Field(max_length=20, description='Distance from the bridge axis, m')] = []; deck_bracing: Annotated[Optional[Member], Field(description='X bracing in the deck level, pinned')] = None
+    cross_beam: Member; stringers: Annotated[Optional[Member], Field(description='Empty = the slab lies on the cross beams; the load tools then put the deck loads there')] = None; stringer_offsets: Annotated[list[float], Field(max_length=20, description='Distance from the bridge axis, m')] = []; deck_bracing: Annotated[Optional[Member], Field(description='X bracing in the deck level, pinned')] = None
     @model_validator(mode='after')
     def even(self):
         if self.panels % 2: raise ValueError('panels must be an even number')
@@ -18,7 +18,7 @@ class Common(Strict):
         if len(set(self.stringer_offsets)) < len(self.stringer_offsets) or any(abs(y) >= self.width/2-1e-6 for y in self.stringer_offsets): raise ValueError('stringer_offsets are double or not between the trusses')
         return self
 class Truss(Common):
-    kind: Literal['truss']; pattern: Annotated[Literal['pratt', 'howe', 'warren', 'warren_with_verticals'], Field(description='pratt: diagonals in tension; howe: in compression')]; joints: Annotated[Literal['pinned', 'rigid'], Field(description='pinned: diagonals and verticals carry only axial force. Chords always run through')]
+    kind: Literal['truss']; bearings: b.Bearing; pattern: Annotated[Literal['pratt', 'howe', 'warren', 'warren_with_verticals'], Field(description='pratt: diagonals in tension; howe: in compression')]; joints: Annotated[Literal['pinned', 'rigid'], Field(description='pinned: diagonals and verticals carry only axial force. Chords always run through. Without top_bracing the verticals (warren: the diagonals) stay rigid, because their frames hold the top chord')]
     bottom_chord: Member; top_chord: Member; diagonals: Member; verticals: Optional[Member] = None; end_posts: Annotated[Member, Field(description='Sloping end members')]; top_struts: Annotated[Optional[Member], Field(description='Between the top chords; empty = open (pony) truss')] = None; top_bracing: Annotated[Optional[Member], Field(description='X bracing between the top chords, pinned')] = None
     @model_validator(mode='after')
     def ok(self):
@@ -27,12 +27,14 @@ class Truss(Common):
         if self.top_bracing and not self.top_struts: raise ValueError('top_bracing needs top_struts')
         return self
 class Arch(Common):
-    kind: Literal['bowstring', 'deck_arch']; curve: Literal['parabola', 'circle'] = 'parabola'; rib: Member; main_girder: Annotated[Member, Field(description='Bowstring: tie. Deck arch: deck girder')]; hangers: Annotated[Member, Field(description='Bowstring: hangers (axial only). Deck arch: columns (rigid)')]
+    kind: Literal['bowstring', 'deck_arch']; bearings: Annotated[Optional[b.Bearing], Field(description='Bowstring: needed. Deck arch: the deck ends stand on abutments with these bearings, which move along the bridge; empty = the deck ends stand on end columns from the springings')] = None; curve: Literal['parabola', 'circle'] = 'parabola'; rib: Member; main_girder: Annotated[Member, Field(description='Bowstring: tie. Deck arch: deck girder')]; hangers: Annotated[Member, Field(description='Bowstring: hangers (axial only). Deck arch: columns (rigid)')]
     struts: Annotated[Optional[Member], Field(description='Between the ribs')] = None; strut_panels: Annotated[list[int], Field(description='Panel points with a strut, counted from 0 at the left end')] = []; rib_bracing: Annotated[Optional[Member], Field(description='X bracing between struts, pinned')] = None
     deck_above_crown: Annotated[Optional[float], Field(gt=0, description='Deck arch: deck girder above the crown of the rib, m')] = None
     @model_validator(mode='after')
     def ok(self):
         if bool(self.struts) != bool(self.strut_panels): raise ValueError('give struts and strut_panels together')
+        if len(set(self.strut_panels)) < len(self.strut_panels): raise ValueError('strut_panels has a number twice')
+        if self.kind == 'bowstring' and not self.bearings: raise ValueError('a bowstring needs bearings')
         if any(not 1 <= i <= self.panels-1 for i in self.strut_panels): raise ValueError('strut_panels must lie between 1 and panels-1')
         if self.rib_bracing and len(self.strut_panels) < 2: raise ValueError('rib_bracing needs two or more struts')
         if (self.kind == 'deck_arch') != (self.deck_above_crown is not None): raise ValueError('deck_above_crown is for the deck arch, and needed there')
@@ -75,9 +77,13 @@ class Maker:
         p.info['for_the_load_tools'] = {'girder_groups': lines, 'cross_beam_group': s.nm+'Cross beams'}; p.info['impact_percent_by_member'] = dict({'trusses' if q.kind == 'truss' else 'arches and main girders': i(q.span), 'cross beams': i(q.width)}, **({'stringers': i(q.span/q.panels)} if q.stringers else {}))
         p.notes.append('Impact goes with the span of the member (IRC:6 cl. 208.5, note). The lanes have one impact, for the impact_span given there: for cross beams and stringers multiply the live load results by (1 + own impact) / (1 + impact of the lanes), or make the moving load again with their span.')
         p.notes += ['Lines are the centre lines of the members; joints have no eccentricity. Deck slab, connections, gussets and bolts are not in the model: add their weight as a load.', 'The deck slab is not modelled as stiffness. Put its loads on the cross beams or stringers.']+list(extra)
+        if not q.stringers: p.notes.append('No stringers: the slab lies on the cross beams. The load tools put deck loads between the %s on the cross beams when they get the groups named in for_the_load_tools.' % ('trusses' if q.kind == 'truss' else 'main girders'))
+        elif q.kind == 'truss': p.notes.append('The stringers run through and are rigidly joined to the cross beams, so they take part of the force of the bottom chord. If they are cut at the cross beams in the real bridge, check the bottom chord with M/h too.')
 def truss(p, q):
     s = Maker(p, q); n = q.panels; d = q.span/n; X = [round(i*d, 6) for i in range(n+1)]; w = q.width/2; H = q.height; T = []; warren = q.pattern.startswith('warren'); plain = q.pattern == 'warren'
-    web = s.beam if q.joints == 'rigid' else s.pin
+    web = s.beam if q.joints == 'rigid' else s.pin; frames = not q.top_bracing; post = s.beam if frames else web          # without bracing above, only the frames of posts and cross beams hold the top chord sideways
+    if plain and frames: web = s.beam
+    if frames and q.joints == 'pinned': p.notes.append('No top bracing: the %s are beams with rigid joints although joints is pinned, because their frames with the cross beams hold the top chord sideways. Their angle matters: 90 turns the depth across the bridge.' % ('diagonals' if plain else 'verticals'))
     for y, k in ((w, 'L'), (-w, 'R')):
         N = [s.B.node((x, y, 0)) for x in X]; s.side([s.beam(a, c, q.bottom_chord, 'Bottom chord') for a, c in zip(N, N[1:])], 'Bottom chord '+k)
         if plain:                                                           # top points in the middle of the panels
@@ -85,7 +91,7 @@ def truss(p, q):
             for i in range(1, n): web(U[i-1], N[i], q.diagonals, 'Diagonals'); web(N[i], U[i], q.diagonals, 'Diagonals')
         else:
             U = [s.B.node((x, y, H)) for x in X[1:-1]]; s.beam(N[0], U[0], q.end_posts, 'End posts'); s.beam(U[-1], N[-1], q.end_posts, 'End posts')
-            for i in range(1, n): web(N[i], U[i-1], q.verticals, 'Verticals')
+            for i in range(1, n): post(N[i], U[i-1], q.verticals, 'Verticals')
             for i in range(1, n-1):                                          # panel from point i to i+1; U[i-1] stands over N[i]
                 left = i < n/2; down = (i % 2 == 1) if warren else (left == (q.pattern == 'pratt'))
                 web(*((U[i-1], N[i+1]) if down else (N[i], U[i])), q.diagonals, 'Diagonals')
@@ -112,7 +118,7 @@ def arch(p, q):
         [s.beam(a, c, q.rib, 'Ribs') for a, c in zip(U, U[1:])]
         for i in range(n+1):
             if tied and 0 < i < n: s.pin(N[i], U[i], q.hangers, 'Hangers')
-            if not tied: s.beam(U[i], N[i], q.hangers, 'Columns')
+            if not tied and (0 < i < n or not q.bearings): s.beam(U[i], N[i], q.hangers, 'Columns')
         T.append((N, U))
     (L, UL), (R, UR) = T; s.floor(L, R, X, zd); K = sorted(set(q.strut_panels)); [s.beam(UL[i], UR[i], q.struts, 'Rib struts') for i in K]
     if q.rib_bracing: s.cross([UL[i] for i in K], [UR[i] for i in K], q.rib_bracing, 'Rib bracing')
@@ -121,5 +127,6 @@ def arch(p, q):
     if tied: s.finish([(L[0], (0, w, 0), 'fixed'), (R[0], (0, -w, 0), 'cross'), (L[-1], (q.span, w, 0), 'long'), (R[-1], (q.span, -w, 0), 'free')], ['Hangers carry axial force only, also compression. Real hangers may need a tension-only element and a first stressing in a construction stage.', 'Run midas_buckling for the ribs.'])
     else:
         for U in (UL, UR): [b.support(p, n0, '1111110', s.nm+'Springings') for n0 in (U[0], U[-1])]
-        p.notes.append('The springings are fixed in all directions, and the first and last columns stand on them; the bearings of the deck ends are not modelled apart. Change this if the design is different.'); s.finish([], ['Run midas_buckling for the ribs.'])
+        p.notes.append('The springings are fixed in all directions. '+('The deck ends stand on bearings of the abutments, which let it move along the bridge (rubber with its own stiffness) and hold it across on the left side; along the bridge the columns hold the deck.' if q.bearings else 'The deck ends stand on end columns from the springings, without bearings. Give bearings when they stand on the abutments.'))
+        s.finish([(N[j], (x, y, zd), r) for (N, _), y, r in zip(T, (w, -w), ('long', 'free')) for j, x in ((0, 0), (-1, q.span))] if q.bearings else [], ['Run midas_buckling for the ribs.'])
 def steel(p, q): (truss if q.kind == 'truss' else arch)(p, q)

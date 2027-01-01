@@ -22,7 +22,11 @@ class Deck:
             if L:
                 if heading is None: raise MidasError('For a plate deck give heading: the direction of the bridge in degrees from global X (0 = along X).')
                 self.beams = False; self.fw = np.array([math.cos(math.radians(heading)), math.sin(math.radians(heading)), 0]); self.left = np.array([-self.fw[1], self.fw[0], 0]); self.P = {e: [P(n) for n in E[str(e)]['NODE'] if n] for e in L}; y = [q@self.left for Q in self.P.values() for q in Q]; self.c = (min(y)+max(y))/2; self.half = (max(y)-min(y))/2; self.area = {e: checks.area(Q) for e, Q in self.P.items()}; s = [q@self.fw for Q in self.P.values() for q in Q]; self.length = sum(self.area.values())/(2*self.half); return
-        self.G = [chain(p, g)[0] for g in groups]; n = len(self.G[0])
+        self.G = [chain(p, g)[0] for g in groups]; n = len(self.G[0]); self.cross = self.skipped = None; m = [re.fullmatch(r'(.+) (?:Bottom chord|Main girder|Edge girder) [LR]', g) for g in groups]
+        if len(m) == 2 and all(m) and m[0][1] == m[1][1]:                       # main lines of a truss or arch of steel.py or a cable-stayed deck of general.py: what carries the deck between them?
+            have = {r.get('NAME') for r in p.now('GRUP').values()}
+            if m[0][1]+' Stringer 1' in have: self.skipped = m[0][1]+' Stringer 1'
+            elif m[0][1]+' Cross beams' in have: self.cross = m[0][1]+' Cross beams'
         if any(len(g) != n for g in self.G): raise MidasError('The girder groups have different numbers of elements: %s. Loads across the deck need the same division in every girder.' % ', '.join('%s %d' % (g, len(x)) for g, x in zip(groups, self.G)))
         self.A = [[[P(m) for m in E[str(e)]['NODE'][:2]] for e in g] for g in self.G]; self.L = [[float(np.linalg.norm(b-a)) for a, b in g] for g in self.A]; self.Y = []; self.F = []
         for i in range(n):
@@ -70,6 +74,25 @@ class Deck:
             if R and y-R[-1][0] < .004: R[-1][1].append((s, n))
             else: R.append((y, [(s, n)]))
         self.rows = [(y, sorted(r)) for y, r in R if len(r) > 1 and max(s for s, _ in r)-min(s for s, _ in r) > .75*run[-1]]; return self.rows
+    def over(self, y): return bool(self.beams and self.cross and self.Y[0][0]+.05 < y < self.Y[0][-1]-.05)
+    def on_cross(self, case, y1, y2, q, group):
+        """Deck without stringers: each cross beam takes the deck from the middle of one panel to the middle of the next, at its true place across. The total and the moments are kept."""
+        if not hasattr(self, 'XB'):
+            from bridge import lookup
+            X = self.p.now('NODE'); E = self.p.now('ELEM'); P = lambda n: np.array([X[str(n)][c] for c in 'XYZ'], float); f = self.F[0]; left = np.array([-f[1], f[0], 0]); S = [v@f for g in self.A for a in g for v in a]; yc = sum((g[0][0]+g[0][1])/2@left for g in self.A)/len(self.A); R = {}
+            for e in self.p.now('GRUP')[str(lookup(self.p, 'GRUP', 'NAME', self.cross))].get('E_LIST') or []:
+                if str(e) in E: a, b = (P(n) for n in E[str(e)]['NODE'][:2]); R.setdefault(round(float((a+b)/2@f-min(S)), 3), []).append((e, float(a@left-yc), float(b@left-yc)))
+            K = sorted(R); cut = [0.0]+[(a+b)/2 for a, b in zip(K, K[1:])]+[float(max(S)-min(S))]; self.XB = [(b-a, R[k]) for k, a, b in zip(K, cut, cut[1:])]
+        total = 0
+        for t, R in self.XB:
+            if y2-y1 < 1e-9:
+                r = next((r for r in R if min(r[1:])-1e-6 <= y1 <= max(r[1:])+1e-6), None)
+                if not r: raise MidasError('A cross beam of "%s" does not reach the load at %.3f m.' % (self.cross, y1))
+                line_load(self.p, r[0], case, 0, typ='CONLOAD', D=[round((y1-r[1])/(r[2]-r[1]), 6), 0, 0, 0], P=[r6(-q*t), 0, 0, 0], group=group, at=0); total += q*t; continue
+            for e, a, b in R:
+                lo, hi = max(min(a, b), y1), min(max(a, b), y2)
+                if hi-lo > 1e-6: d = sorted(((lo-a)/(b-a), (hi-a)/(b-a))); line_load(self.p, e, case, 0, D=[round(d[0], 6), round(d[1], 6), 0, 0], P=[r6(-q*t), r6(-q*t), 0, 0], group=group, at=0); total += q*t*(hi-lo)
+        return total
     def nodal(self, case, y, q, group):
         """Line load of q kN per m of bridge, down, as nodal loads: on the row of nodes at the offset y, else shared between the rows on both sides, beyond the last row with its moment. Total and moment are kept."""
         R = self.level(); k = min(range(len(R)), key=lambda i: abs(R[i][0]-y)); total = 0
@@ -103,6 +126,11 @@ class Deck:
                 y = [v@self.left-self.c for v in Q]; f = covered(y, [v@self.fw for v in Q], y1, y2)/self.area[e]
                 if f > 1e-9: self.press(e, case, [0, 0, -1], q*f, group); total += q*f*self.area[e]
             return total
+        if self.cross and not shift:
+            u, v = max(y1, self.Y[0][0]), min(y2, self.Y[0][-1])
+            if y2-y1 < 1e-9 and self.over(y1): return self.on_cross(case, y1, y2, q, group)
+            if v-u > 1e-9: return self.on_cross(case, u, v, q, group)+sum(self.down(case, a, b, q, group) for a, b in ((y1, u), (v, y2)) if b-a > 1e-9)          # beyond the trusses: on the trusses, as before
+        if self.skipped and not any(self.skipped in x for x in self.p.warn): self.p.warn.append('This deck has stringers, but the loads go straight to the outer lines: stringers and cross beams get nothing. For deck loads give the stringer groups ("%s" and the others).' % self.skipped)
         for i in range(len(self.F)):
             Y = self.Y[i]; Lat = lambda y: float(np.interp(y, Y, [L[i] for L in self.L])) if len(Y) > 1 and Y[0] <= y <= Y[-1] else self.L[0][i] if len(Y) == 1 else self.L[0][i]+(self.L[-1][i]-self.L[0][i])*(y-Y[0])/(Y[-1]-Y[0]); w = [0.0]*len(Y); t = 0
             cut = [y1]+[y for y in Y if y1 < y < y2]+[y2] if y2 > y1 else None
@@ -182,9 +210,13 @@ def permanent(p, deck, items, typ, group=None, cs=False):
     for q in items:
         t = 'CS' if cs else typ(q); c = p.case('CS '+q.name[:17], t, 'Only for the stages') if cs else p.case(q.name, t); g = p.group('LDGR', group or c); b = q.to_offset if q.to_offset is not None else q.from_offset; v = q.pressure if q.pressure else q.thickness*q.unit_weight if q.thickness else q.line/(abs(b-q.from_offset) or 1); on = q.place == 'nodes' or q.place == 'auto' and deck.beams and bool(re.search('barrier|parapet', q.name, re.I))
         if on and not deck.beams: raise MidasError('Nodal loads are made on girder decks only. On a plate deck give the barrier as a strip with its base width.')
-        W = deck.nodal(c, (q.from_offset+b)/2, v*(abs(b-q.from_offset) or 1), g) if on else deck.down(c, q.from_offset, b, v, g); o.append({'case': c, 'put_on': 'nodes' if on else 'beams' if deck.beams else 'plates', 'type': t, 'load': '%g %s' % (r6(v), 'kN/m2' if q.to_offset is not None else 'kN/m'), 'from': q.from_offset, 'to': b, 'total_kN': round(W, 3)})
+        m = (q.from_offset+b)/2; held = deck.over(m)
+        if on and held and q.place == 'nodes': p.warn.append('%s: as asked, nodal loads on the nodes of the outer lines; the cross beams get no bending from it. Take place auto or beams to load the cross beams.' % q.name)
+        elif held: on = False          # no nodes between the trusses
+        W = deck.nodal(c, (q.from_offset+b)/2, v*(abs(b-q.from_offset) or 1), g) if on else deck.down(c, q.from_offset, b, v, g); o.append({'case': c, 'put_on': 'nodes' if on else 'cross beams' if held else 'beams' if deck.beams else 'plates', 'type': t, 'load': '%g %s' % (r6(v), 'kN/m2' if q.to_offset is not None else 'kN/m'), 'from': q.from_offset, 'to': b, 'total_kN': round(W, 3)})
     p.info['loads'] = p.info.get('loads', [])+o; p.info['deck_length_m'] = round(deck.length, 3)
-    if deck.beams and not cs: p.notes.append('A crash barrier goes on as nodal loads at its centre line (shared between the rows of nodes beside it when there is no row there); all other loads are beam loads measured from the offset point of the section (deck top), not from the centroid. Loads between two girders are shared like on a simple beam; loads outside the outer girders make the outer one take more than the load and the next one less (uplift). Offsets are from the centre of the girders, + to the left when looking along the bridge.')
+    if deck.beams and deck.cross and not cs: p.notes.append('This deck has no stringers: each cross beam takes the deck loads of half a panel on both sides, at their true place across, as beam loads at the deck top. A line load, also a crash barrier, is a point load on every cross beam, because there are no nodes at its place. Loads on or outside the outer lines stay on these. Offsets are from the centre of the deck, + to the left when looking along the bridge.')
+    elif deck.beams and not cs: p.notes.append('A crash barrier goes on as nodal loads at its centre line (shared between the rows of nodes beside it when there is no row there); all other loads are beam loads measured from the offset point of the section (deck top), not from the centroid. Loads between two girders are shared like on a simple beam; loads outside the outer girders make the outer one take more than the load and the next one less (uplift). Offsets are from the centre of the girders, + to the left when looking along the bridge.')
 
 # ------------------------------------------------------------------ traffic: IRC:6 clauses 204 to 208
 # spacings after Amendment 10: the first trailer axle of the SV stands 5.427 m behind the tractor

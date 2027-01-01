@@ -65,7 +65,7 @@ The server has 189 tools. **Generators never write by themselves**: they return 
 |---|---|
 | `midas_bridge_generator` | Beam, grillage, box girder, slab and steel composite bridges from one strict input |
 | `midas_psc_deck_generator` | Precast PSC I-girder deck in full detail: solid end blocks with tapers, bearing lines inside the girder ends, diaphragms below the slab, slab strips side by side to the deck edge, a row of nodes for each crash barrier, rigid links and bearings, input for the stages |
-| `midas_truss_generator`, `midas_arch_generator` | Pratt, Howe and Warren trusses; bowstring and deck arches, with floor, bracing and bearings |
+| `midas_truss_generator`, `midas_arch_generator` | Pratt, Howe and Warren trusses; bowstring and deck arches, with floor, bracing and bearings. With or without stringers; the answer names the groups for the load tools |
 | `midas_hydration_heat` | Heat of hydration of a pile cap or raft poured in lifts, with an own temperature calculation beside it |
 | `midas_alignment`, `midas_material_library`, `midas_section_generator` | Curves and grades, materials, sections (also steel box, angle, channel, tee, double, Indian database, Super-T, tapered, and tapered composite) |
 | `midas_solid_loft`, `midas_plate_loft`, `midas_import_mesh` | Solids through two or more faces, plates between lines of nodes, mesh files of Gmsh |
@@ -209,7 +209,7 @@ These facts were **not** measured by this server. `midas_known_risks` lists them
 ## Limits
 
 - IS 456, IS 800, IS 875, IS 1893 and the IRS Bridge Rules are not in the library. Their factors and formulas are built in and must be checked against your own copy.
-- `midas_cable_stayed_generator` gives a start model. Final cable tensions, sag and stages are found in MIDAS. Suspension bridges need form finding: use the wizard of MIDAS.
+- `midas_cable_stayed_generator` gives a start model, with the deck loads on the cross beams. Final cable tensions, sag and stages are found in MIDAS. Suspension bridges need form finding: use the wizard of MIDAS.
 - Railway train names, the tub section, tapered composite sections and patch loads follow formats of the MIDASIT library and were not proven on a real model yet.
 - Moving load codes of other countries and own creep laws have no own tool. `midas_batch_write` can write their tables.
 - `midas_pipe_cooling`: writing this table was refused by the program in measurements of another project, and the units are not proven. Look at one pipe in MIDAS first. Factors on WALL elements use a table that only the MIDASIT library knows.
@@ -221,7 +221,7 @@ These facts were **not** measured by this server. `midas_known_risks` lists them
 - `midas_mct_command` and `midas_analysis_progress` use paths that are not in the official manual.
 - `midas_hydration_heat`: the unit of the specific heat in MIDAS is not proven yet. Compare the highest temperature with the own calculation first.
 - `irc_section_capacity` does not add second order moments (`irc_column_slenderness` gives them) and has no shear or crack width check.
-- Trusses and arches are centre-line models without connections. The deck slab is not in them; add its weight as a load.
+- Trusses and arches are centre-line models without connections. The deck slab is not in them; add its weight as a load. Without stringers the load tools put deck loads on the cross beams. Without top bracing the verticals (in a plain Warren truss the diagonals) are always rigid, because their frames hold the top chord; check its buckling all the same.
 - "Asks first" depends on the AI passing on your answer. Keep the approval prompts of Claude Code or Codex switched on.
 - Model data passes through the MIDASIT cloud server. Ask the client first if the project is confidential.
 - If a message says UNKNOWN STATE, look at the model before repeating the step.

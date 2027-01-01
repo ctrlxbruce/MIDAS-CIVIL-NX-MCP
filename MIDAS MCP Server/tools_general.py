@@ -26,7 +26,7 @@ def midas_tank_generator(tank: G.Tank) -> str:
 
 @tool('midas_cable_stayed_generator', ADD)
 def midas_cable_stayed_generator(bridge_input: G.CableStayed) -> str:
-    """Cable-stayed bridge with one or two pylons and two cable planes (fan, semi-fan, harp): edge girders, cross beams, H pylons, cables, supports, deck dead load and a first guess of the cable tensions. For a start only: final tensions, sag and stages are found in MIDAS. Returns a preview with a plan number."""
+    """Cable-stayed bridge with one or two pylons and two cable planes (fan, semi-fan, harp): edge girders, cross beams, H pylons, cables, supports, deck dead load on the cross beams and a first guess of the cable tensions; the answer names the groups for the load tools. For a start only: final tensions, sag and stages are found in MIDAS. Returns a preview with a plan number."""
     return plan('Cable-stayed '+bridge_input.name, lambda p: G.cable_stayed(p, bridge_input))
 
 @tool('midas_draw_structure', ADD)

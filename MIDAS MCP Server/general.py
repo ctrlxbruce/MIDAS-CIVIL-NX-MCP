@@ -285,7 +285,7 @@ def tank(p, q):
 class CableStayed(Strict):
     name: Name; side_spans: Annotated[list[Pos], Field(min_length=1, max_length=2, description='Two side spans: two pylons. One side span: one pylon')]; main_span: Pos; width: Annotated[float, Field(gt=0, description='Between the two edge girders, m')]; cables_per_side: Annotated[int, Field(ge=2, le=40, description='On each side of a pylon, per cable plane')]
     pylon_above_deck: Pos; pylon_below_deck: Pos; anchor_zone: Annotated[float, Field(ge=0, le=1, description='Part of the pylon height with cable anchors: 0 = fan, 1 = harp, about 0.4 = semi-fan')]; leg_offset: Annotated[float, Field(gt=0, le=5, description='From the edge girder out to the pylon leg, m')] = 1.0
-    edge_girder: Member; cross_beam: Member; pylon: Annotated[Member, Field(description='Angle 0: the depth of the leg lies along the bridge')]; pylon_beam: Member; cable: Annotated[Member, Field(description='One cable; section = steel area')]; deck_dead_load: Annotated[float, Field(ge=0, description='Slab, coat and barriers for the whole width, kN/m')]
+    edge_girder: Member; cross_beam: Member; pylon: Annotated[Member, Field(description='Angle 0: the depth of the leg lies along the bridge')]; pylon_beam: Member; cable: Annotated[Member, Field(description='One cable; section = steel area')]; deck_dead_load: Annotated[float, Field(ge=0, description='Slab, coat and barriers for the whole width, kN/m. Spread evenly across and put on the cross beams. 0 when these loads come from the load tools')]
     first_tension: Annotated[bool, Field(description='Pretension case with a first guess: each cable carries its own piece of deck')]
 def cable_stayed(p, q):
     p.unit(); g = Grid(p); nm = q.name+' '; n = q.cables_per_side; two = len(q.side_spans) == 2; a = q.side_spans[0]; T1, T2 = a, a+q.main_span; end = T2+q.side_spans[1] if two else T2; w = q.width/2; H, z0 = q.pylon_above_deck, q.anchor_zone; P = [T1, T2] if two else [T1]; at = {}
@@ -293,9 +293,9 @@ def cable_stayed(p, q):
     for k, x in enumerate(P):
         at[x] = side(x, (q.side_spans[0] if k == 0 else q.main_span), -1, k == 1)+side(x, q.main_span if k == 0 else q.side_spans[1], 1, two and k == 0)
     X = sorted({0.0, r6(end)} | {r6(x) for x in P} | {x for L in at.values() for x, _ in L}); G = {}; cab = []
-    for y in (w, -w):
-        for u, v in zip(X, X[1:]): g.bar((u, y, 0), (v, y, 0), q.edge_girder, nm+'Edge girders')
-    for x in X: g.bar((x, w, 0), (x, -w, 0), q.cross_beam, nm+'Cross beams')
+    for y, k in ((w, 'L'), (-w, 'R')):
+        for u, v in zip(X, X[1:]): E, N = g.bar((u, y, 0), (v, y, 0), q.edge_girder, nm+'Edge girders'); g.put(nm+'Edge girder '+k, N, E)          # each line also alone, for the load tools
+    XB = [g.bar((x, w, 0), (x, -w, 0), q.cross_beam, nm+'Cross beams')[0][0] for x in X]; trib = [((X[j]-X[j-1] if j else 0)+(X[j+1]-X[j] if j+1 < len(X) else 0))/2 for j in range(len(X))]          # deck length that each cross beam carries
     for k, x in enumerate(P):
         legs = []
         for s in (1, -1):
@@ -309,14 +309,14 @@ def cable_stayed(p, q):
         g.bar((x, legs[0], H), (x, legs[1], H), q.pylon_beam, nm+'Pylon beams')
     for x in (0.0, r6(end)): [b.support(p, g.at((x, y, 0)), '0110000' if y > 0 else '0010000', nm+'Abutments') for y in (w, -w)]
     g.done(); selfweight(p, nm+'Self weight'); D = q.deck_dead_load/2
-    if D: c = nm+'Deck dead'; p.case(c, 'DC'); p.group('LDGR', c); [b.line_load(p, e, c, -D, group=c) for e in sorted(next(r for r in p.new['GRUP'].values() if r['NAME'] == nm+'Edge girders')['E_LIST'])]; p.info['loads_total_kN'] = {c: r6(2*D*end)}
+    if D: c = nm+'Deck dead'; p.case(c, 'DC'); p.group('LDGR', c); [b.line_load(p, e, c, -q.deck_dead_load/q.width*t, group=c, at=0) for e, t in zip(XB, trib)]; p.info['loads_total_kN'] = {c: r6(2*D*end)}; t = max(trib); p.info['cross_beam_by_hand'] = {'deck_length_m': r6(t), 'load_kN_per_m': r6(q.deck_dead_load/q.width*t), 'moment_simply_supported_kNm': r6(q.deck_dead_load*t*q.width/8)}; p.notes.append('Deck dead load: spread evenly between the edge girders and put on the cross beams, each with the deck up to the middle of the next panels. For barriers at their true place use midas_superimposed_load and leave them out of deck_dead_load.')
     if q.first_tension:
         import checks
         t, k, _ = g.of(q.edge_girder); A = checks.areas(checks.Model(p.m, {'NODE': {}, 'ELEM': {}, 'SECT': p.now('SECT')})); A1 = A.get(str(k)); den = b.weight_of(p, t); w1 = D+(A1*den if A1 else 0); c = nm+'Cable tension'; p.case(c, 'PS'); p.group('LDGR', c); O = []; miss = not A1
         for e, xa, x in cab:
-            j = X.index(xa); trib = ((X[j]-X[j-1] if j else 0)+(X[j+1]-X[j] if j+1 < len(X) else 0))/2; N = p.new['NODE']; u, v = [np.array([N[str(z)][q0] for q0 in 'XYZ']) for z in p.new['ELEM'][str(e)]['NODE']]; F = w1*trib*np.linalg.norm(v-u)/abs(v[2]-u[2]); p.item('PTNS', e, {'LCNAME': c, 'GROUP_NAME': c, 'TENSION': round(F, 2)}); O.append(F)
+            j = X.index(xa); N = p.new['NODE']; u, v = [np.array([N[str(z)][q0] for q0 in 'XYZ']) for z in p.new['ELEM'][str(e)]['NODE']]; F = w1*trib[j]*np.linalg.norm(v-u)/abs(v[2]-u[2]); p.item('PTNS', e, {'LCNAME': c, 'GROUP_NAME': c, 'TENSION': round(F, 2)}); O.append(F)
         p.info['first_tension_kN'] = {'smallest': round(min(O), 1), 'largest': round(max(O), 1)}; p.notes.append('First tension = weight of the deck piece of each cable (deck dead load%s) divided by the sine of its slope. It is only a start: find the final tensions in MIDAS with Unknown Load Factor or by construction stages.' % ('' if miss else ' and edge girder; cross beams not counted'))
-    p.info['cable_stayed'] = {'pylons_at_m': P, 'cables': len(cab), 'flattest_cable_degrees': round(min(math.degrees(math.atan2(H*(1-z0*(1-i/n)), abs(xa-x))) for x, L in at.items() for xa, i in L), 1), 'pylon_to_main_span': '1/%.1f' % (q.main_span/H)}
+    p.info['for_the_load_tools'] = {'girder_groups': [nm+'Edge girder L', nm+'Edge girder R'], 'cross_beam_group': nm+'Cross beams'}; p.info['cable_stayed'] = {'pylons_at_m': P, 'cables': len(cab), 'flattest_cable_degrees': round(min(math.degrees(math.atan2(H*(1-z0*(1-i/n)), abs(xa-x))) for x, L in at.items() for xa, i in L), 1), 'pylon_to_main_span': '1/%.1f' % (q.main_span/H)}
     if p.info['cable_stayed']['flattest_cable_degrees'] < 21: p.warn.append('The flattest cable stands at less than about 21 degrees: it works poorly and sags much.')
     p.notes += ['Cables are truss members: they also take compression and do not sag here. For the real behaviour change them to cable elements and run a geometric nonlinear analysis.', 'The deck is held along the bridge only at the first pylon.', 'Deck slab stiffness, stay sag, wind stability and construction stages are not in this model.']
 

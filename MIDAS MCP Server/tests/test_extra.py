@@ -114,6 +114,66 @@ async def b():
         s = await r.ok('midas_analysis_progress'); t('no progress path', 'No progress' in s['analysis'], s); F.extra = lambda m, p, b: (200, {'ANAL_STATUS': [{'STAGE': 'Pre-Mode', 'PROGRESS': 40}]}) if p == '/ope/ANALSTATUS' else (200, {'VER': {'NAME': 'CIVIL NX', 'VERSION': '9.7.5', 'USER': 'secret name'}}) if p == '/config/ver' else None; F.slow = 4; await r.ok('midas_db_read', table='UNIT')
         j = await r.c.call_tool('midas_run_analysis', {'confirm': True}); s = await r.ok('midas_analysis_progress'); t('progress', s['analysis'][0]['PROGRESS'] == 40 and s['program'] == {'NAME': 'CIVIL NX', 'VERSION': '9.7.5'} and 'secret' not in str(s), s)
         return r
+async def c():
+    """Decks without stringers, open trusses, struts given twice, bearings of a deck arch"""
+    async with Run('extra_c') as r:
+        F, t = r.F, r.t; unit = {'UNIT': copy.deepcopy(F.db['UNIT']), 'STYP': {'1': {'STYP': 0, 'MASS': 1, 'bSELFWEIGHT': False, 'GRAV': 9.806}}}; near = lambda a, b, e=1e-3: abs(a-b) <= e*max(1, abs(b))
+        def new(): F.db = copy.deepcopy(unit); F.table = lambda a: Frame(F.db).table(a)
+        def group(n): return next(g['E_LIST'] for g in F.db['GRUP'].values() if g['NAME'] == n)
+        def on(table, case): return {int(k): x for k, v in F.db.get(table, {}).items() for x in v['ITEMS'] if x['LCNAME'] == case}
+        async def tot(): s = await r.ok('midas_load_validation'); return {x['case']: (x['FX_FY_FZ'], x['moment_about_origin']) for x in s['cases']}
+        async def sound(name, cases):
+            s = await r.ok('midas_preflight'); t(name+' ready', s['ready_for_analysis'], s); s = await r.ok('midas_result_qa', load_cases=[c+'(ST)' for c in cases], tables=['REACTIONG', 'DISPLACEMENTG']); t(name+' in balance', s['usable'], s)
+        # the slab lies on the cross beams: 30 m, panels of 5 m, trusses 5.5 m apart, road 4.25 m
+        bare = lambda f, **k: {a: v for a, v in f(**k).items() if a not in ('stringers', 'stringer_offsets', 'deck_bracing')}
+        WC = {'name': 'Wearing coat', 'from_offset': 2.125, 'to_offset': -2.125, 'thickness': .065, 'unit_weight': 22}; w = .065*22*5
+        for kind, tool_, q, line in (('truss', 'midas_truss_generator', bare(truss, span=30, panels=6, width=5.5, height=6), 'T1 Bottom chord '), ('arch', 'midas_arch_generator', bare(arch, span=30, panels=6, width=5.5, height=6, strut_panels=[2, 4]), 'A1 Main girder ')):
+            new(); p, _ = await r.plan(tool_, **{kind: q}); L = p['info']['for_the_load_tools']; X = line[:2]+' Cross beams'; t(kind+' without stringers names its lines', L == {'girder_groups': [line+'L', line+'R'], 'cross_beam_group': X}, L); t(kind+' without stringers is told', any('No stringers' in x for x in p['notes']), p['notes'])
+            p, _ = await r.plan('midas_superimposed_load', girder_groups=L['girder_groups'], wearing_coat=[WC], other=[{'name': 'Crash barrier', 'from_offset': 1.9, 'line': 7.5}, {'name': 'Kerb', 'from_offset': -1.75, 'to_offset': -2.125, 'line': 3}, {'name': 'Truss railing', 'from_offset': 2.75, 'line': 1}])
+            T = await tot(); B = on('BMLD', 'Wearing coat'); t(kind+': coat on the cross beams only', set(B) == set(group(X)) and len(B) == 7, sorted(B)); t(kind+': coat total', near(T['Wearing coat'][0][2], -w/5*4.25*30) and abs(T['Wearing coat'][1][0]) < 1e-3 and near(T['Wearing coat'][1][1], w/5*4.25*30*15), T)
+            t(kind+': coat at the deck top', all(x['ECCEN_TYPE'] == 1 and x['USE_ECCEN'] and x['I_END'] == 0 for x in B.values()), B); f = Frame(F.db); D = [x for x in f.table({'TABLE_TYPE': 'BEAMFORCE', 'LOAD_CASE_NAMES': ['Wearing coat(ST)']})[1] if x[1] in group(X)]; N = {int(k): v for k, v in F.db['NODE'].items()}; E = F.db['ELEM']
+            mid = [x for x in D if 1 < N[E[str(x[1])]['NODE'][0]]['X'] < 29]; t(kind+': shear of a cross beam by hand', len(mid) == 10 and all(near(abs(x[6]), w*4.25/2, 1e-3) for x in mid), (w*4.25/2, [x[6] for x in mid]))
+            simple = w*4.25/2*2.75-w*2.125**2/2; c = {x[1]: max(abs(y[8]) for y in D if y[1] == x[1]) for x in mid}; B = on('BMLD', 'Wearing coat'); print('INFO %s cross beam: %.1f kNm simply supported, %.1f to %.1f at the ends' % (kind, simple, min(c.values()), max(c.values())))
+            t(kind+': load of a cross beam at its place', all(near(x['D'][0], .625/5.5, 1e-5) and near(x['D'][1], 1-.625/5.5, 1e-5) and near(x['P'][0], -w if e in c else -w/2) and x['P'][0] == x['P'][1] for e, x in B.items()), B); t(kind+': a cross beam bends', all(v < .35*simple for v in c.values()), (simple, c))
+            B = on('BMLD', 'Crash barrier'); t(kind+': barrier stands on the cross beams', len(B) == 7 and not on('CNLD', 'Crash barrier') and {x['TYPE'] for x in B.values()} == {'CONLOAD'} and near(T['Crash barrier'][0][2], -7.5*30) and near(T['Crash barrier'][1][0], -7.5*30*1.9) and near(T['Crash barrier'][1][1], 7.5*30*15), (B, T['Crash barrier']))
+            t(kind+': kerb', near(T['Kerb'][0][2], -90) and near(T['Kerb'][1][0], 90*1.9375) and set(on('BMLD', 'Kerb')) == set(group(X)), T['Kerb']); t(kind+': a load on the truss line stays there', set(on('BMLD', 'Truss railing')) == set(group(line+'L')) and near(T['Truss railing'][0][2], -30), T['Truss railing'])
+            t(kind+': the answer says where', [x['put_on'] for x in p['info']['loads']] == ['cross beams', 'cross beams', 'cross beams', 'beams'], p['info']['loads'])
+            await r.plan('midas_footway_load', girder_groups=L['girder_groups'], strips=[[2.7, 2.2]], span=30, crowd=True); await r.plan('midas_moving_load', traffic=dict(L, left_kerb=2.125, right_kerb=-2.125, impact_span=30, steel=True)); await r.plan('midas_braking_load', girder_groups=L['girder_groups'], carriageway=4.25, road_height=.7)
+            T = await tot(); t(kind+': footway and road beside the vehicle on the cross beams', all(set(on('BMLD', c)) == set(group(X)) for c in ('Footway 1', 'LL remaining 500')) and near(T['Footway 1'][0][2], -5*.5*30) and near(T['LL remaining 500'][0][2], -5*1.8*30), (T['Footway 1'], T['LL remaining 500']))
+            await sound(kind+' without stringers', [line[:2]+' Self weight', 'Wearing coat', 'Crash barrier', 'Kerb', 'Footway 1', 'LL remaining 500', 'Braking'])
+            p = await r.ok('midas_dead_load', girder_groups=L['girder_groups'], loads=[{'name': 'Slab', 'from_offset': 3, 'to_offset': -3, 'thickness': .2, 'unit_weight': 25}]); await r.ok('midas_apply_plan', plan_id=p['plan_id'], confirm=True); T = await tot(); t(kind+': a slab wider than the trusses', near(T['Slab'][0][2], -5*6*30) and abs(T['Slab'][1][0]) < 1e-3 and set(on('BMLD', 'Slab')) == set(group(X)) | set(group(line+'L')) | set(group(line+'R')), T['Slab'])
+            p, _ = await r.plan('midas_dead_load', girder_groups=L['girder_groups'], loads=[{'name': 'On nodes', 'from_offset': 1, 'line': 2, 'place': 'nodes'}]); t(kind+': asked for nodes', bool(on('CNLD', 'On nodes')) and any('cross beams' in x for x in p['warnings']), p['warnings'])
+        s = await r.ok('midas_wind_load', wind={'girder_groups': L['girder_groups'], 'basic_speed': 33, 'terrain': 'plain', 'height': 10, 'hills': False, 'kind': 'truss', 'deck_width': 5.5, 'exposed_depth': 1.5, 'depth': 6, 'truss_depth': 6, 'truss_spacing': 5.5, 'truss_solidity': .2, 'top_chord_groups': ['A1 Main girder L', 'A1 Main girder R'], 'centroid_height': .3, 'road_height': .7, 'with_live_load': True, 'bridge_span': 30})
+        await r.plan('midas_seismic_load', seismic={'zone': 'IV', 'importance': 1.2, 'soil': 'medium', 'damping': 2, 'method': 'static_coefficient', 'mass_cases': {'A1 Self weight': 1, 'Wearing coat': 1}})
+        # the chords are given although there are stringers
+        new(); p, _ = await r.plan('midas_truss_generator', truss=truss(stringer_offsets=[-2, 0, 2])); t('stringers share the chord force: told', any('M/h' in x and 'tringers' in x for x in p['notes']), p['notes']); p = await r.ok('midas_superimposed_load', girder_groups=['T1 Bottom chord L', 'T1 Bottom chord R'], wearing_coat=[WC]); t('chords instead of stringers warned', any('T1 Stringer 1' in x for x in p['warnings']), p['warnings'])
+        p = await r.ok('midas_superimposed_load', girder_groups=['T1 Stringer 1', 'T1 Stringer 2', 'T1 Stringer 3'], wearing_coat=[WC]); t('stringers are right', not p['warnings'] and p['info']['loads'][0]['put_on'] == 'beams', p)
+        # top chord held sideways only by frames: 1 kN across on one top chord in the middle
+        def soft():
+            X = {int(k): v for k, v in F.db['NODE'].items()}; n = max((k for k, v in X.items() if v['Y'] > 0 and abs(v['Z']-max(x['Z'] for x in X.values())) < 1e-6), key=lambda k: -abs(X[k]['X']-24)); F.db['STLD']['98'] = {'NAME': 'SIDE', 'TYPE': 'W'}; F.db['CNLD'] = {str(n): {'ITEMS': [{'ID': 1, 'LCNAME': 'SIDE', 'FY': 1}]}}; f = Frame(F.db); return abs(f.solve('SIDE')[0][6*f.n[n]+1])*1000
+        kinds = lambda g: {F.db['ELEM'][str(e)]['TYPE'] for e in group(g)}
+        for pat in ('pratt', 'howe', 'warren_with_verticals', 'warren'):
+            for name, k in (('open truss', dict(top_struts=None, top_bracing=None)), ('struts without bracing', dict(top_bracing=None))):
+                d = {}
+                for j in ('rigid', 'pinned'):
+                    new(); q = truss(pattern=pat, joints=j, **k)
+                    if pat == 'warren': q.pop('verticals')
+                    p, _ = await r.plan('midas_truss_generator', truss=q)
+                    if j == 'rigid' and pat != 'warren': [F.db['ELEM'][str(e)].update(TYPE='TRUSS') for e in group('T1 Diagonals')]          # the same truss by hand: only the diagonals pinned
+                    d[j] = soft()
+                    if j == 'pinned': K = kinds('T1 Diagonals' if pat == 'warren' else 'T1 Verticals'); [F.db['ELEM'][str(e)].update(TYPE='TRUSS') for e in group('T1 Diagonals' if pat == 'warren' else 'T1 Verticals')]; d['no frames'] = soft()
+                t('%s, %s: pinned joints keep the frames' % (pat, name), near(d['pinned'], d['rigid']) and d['no frames'] > 5*d['pinned'], d); t('%s, %s: posts are beams and it is told' % (pat, name), K == {'BEAM'} and any('frames' in x for x in p['notes']), (K, p['notes']))
+                if pat != 'warren': t('%s, %s: diagonals stay pinned' % (pat, name), kinds('T1 Diagonals') == {'TRUSS'})
+        new(); p, _ = await r.plan('midas_truss_generator', truss=truss()); t('with top bracing all stay pinned', kinds('T1 Verticals') == kinds('T1 Diagonals') == {'TRUSS'})
+        # struts of the arch
+        new()
+        for k in ([6, 6], [4, 8, 4]): await r.no('strut twice', 'twice', 'midas_arch_generator', arch=arch(strut_panels=k))
+        # bearings of the deck arch
+        da = lambda **k: arch(kind='deck_arch', name='D1', deck_above_crown=1.5, **k); new(); p, _ = await r.plan('midas_arch_generator', arch=da()); I = p['info']['bearings']; n = len(group('D1 Columns')); t('deck arch has its bearings', len(F.db.get('ELNK', {})) == 4 and len(I) == 4 and sorted(x['moves'] for x in I) == ['free', 'free', 'long', 'long'], I); await sound('deck arch on bearings', ['D1 Self weight']); t('no end columns beside bearings', n == 22, n)
+        F.db['STLD']['98'] = {'NAME': 'DOWN', 'TYPE': 'L'}; X = {int(k): v for k, v in F.db['NODE'].items()}; top = [k for k, v in X.items() if abs(v['Z']-8.7) < 1e-6 and abs(abs(v['Y'])-4) < 1e-6]; F.db['CNLD'] = {str(k): {'ITEMS': [{'ID': 1, 'LCNAME': 'DOWN', 'FZ': -10}]} for k in top}; f = Frame(F.db); low = {x['support_node'] for x in I}; R = {x[1]: x for x in f.table({'TABLE_TYPE': 'REACTIONG', 'LOAD_CASE_NAMES': ['DOWN(ST)']})[1]}; t('bearings of the deck arch carry, without force along', all(R[k][5] > 5 and abs(R[k][3]) < 1e-2 for k in low), [R[k] for k in low])
+        new(); q = da(); q.pop('bearings'); p, _ = await r.plan('midas_arch_generator', arch=q); t('deck arch without bearings stands on its end columns', not F.db.get('ELNK') and p['info']['bearings'] == [] and len(group('D1 Columns')) == 26 and any('end columns' in x for x in p['notes']), p['notes']); await sound('deck arch on end columns', ['D1 Self weight'])
+        for n, f_, tool_, a_ in (('bowstring', arch, 'midas_arch_generator', 'arch'), ('truss', truss, 'midas_truss_generator', 'truss')): q = f_(); q.pop('bearings'); await r.no(n+' without bearings', 'bearings', tool_, **{a_: q})
+        return r
 async def main():
-    r = await {'a': a, 'b': b}[sys.argv[1]](); print('%d passed, %d failed' % (r.good, len(r.bad))); sys.exit(bool(r.bad))
+    r = await {'a': a, 'b': b, 'c': c}[sys.argv[1]](); print('%d passed, %d failed' % (r.good, len(r.bad))); sys.exit(bool(r.bad))
 asyncio.run(main())
