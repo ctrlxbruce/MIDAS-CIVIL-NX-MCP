@@ -93,7 +93,7 @@ def file_shares(t):
 def main():
     """python frame_check.py --span 40 : with slab strips and girder-only side by side"""
     import argparse; from make_mct import pick, model, write; a = argparse.ArgumentParser(); a.add_argument('--span', type=float, default=40.); a.add_argument('--file'); o = a.parse_args()
-    P, s, cab, DF = pick(argparse.Namespace(span=o.span, width=None, n=None, sv=None, option=None, set=[], book=None)); FM, GM = model(P, s, cab, DF), model(P, s, cab, DF, True); tf, tg = '\n'.join(write(FM)), '\n'.join(write(GM))
+    P, s, cab, DF = pick(argparse.Namespace(span=o.span, width=None, n=None, sv=None, option=None, set=[], book=None, girder_only=True)); FM, GM = model(P, s, cab, DF), model(P, s, cab, DF, True); tf, tg = '\n'.join(write(FM)), '\n'.join(write(GM))
     if o.file: tg = open(o.file, encoding='cp1252').read()
     A, B = Frame(FM), Frame(GM); Lg, n = GM['Lg'], GM['n']; X = np.array(GM['X']); N = len(X)-1; at = lambda x: int(np.argmin(abs(X-x))); L = GM['L']; ib = at(P['proj'])
     for c in ('WET CONC.', 'SIDL WC.1', 'SIDL CB.1'):

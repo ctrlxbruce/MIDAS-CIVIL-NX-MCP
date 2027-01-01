@@ -23,12 +23,12 @@ def math_tan(d): import math; return math.tan(math.radians(d))
 
 @tool('midas_bridge_generator', ADD)
 def midas_bridge_generator(bridge_input: bridge.Bridge) -> str:
-    """Whole superstructure from one input (version 1.0): beam, girder grillage, box girder spine, or slab of plates; straight, curved or skew; simple or continuous; with bearings, groups, self weight and deck slab load. Missing or unknown inputs are refused, never filled in: ask the user for spans, sections, grades, bearings. Returns a preview with a plan number; write it with midas_apply_plan, then run midas_preflight and midas_load_validation."""
+    """Whole superstructure from one input (version 1.0): beam, girder grillage, box girder spine, or slab of plates; straight, curved or skew; simple or continuous; with bearings, groups, self weight and deck slab load. Not for PSC I-girder decks: those are made with psc_make_mct. Missing or unknown inputs are refused, never filled in: ask the user for spans, sections, grades, bearings. Returns a preview with a plan number; write it with midas_apply_plan, then run midas_preflight and midas_load_validation."""
     return plan('Bridge '+bridge_input.name, lambda p: bridge.bridge(p, bridge_input))
 
 @tool('midas_psc_deck_generator', ADD)
 def midas_psc_deck_generator(deck: pscdeck.PscDeck) -> str:
-    """Deck of precast post-tensioned PSC I-girders with a cast slab, simple spans, straight and square, as detailed as the MIDAS examples for IRC: Composite-I sections hanging from the top of the slab, solid end blocks with tapers and tapered groups, bearing lines inside the girder ends, diaphragms below the slab, weightless slab strips side by side out to the deck edge, a row of nodes for each crash barrier (barrier_from_edge), rigid links and bearings, load cases of girder and slab, and the input for midas_construction_stage. Ask the user for every size. Returns a preview with a plan number. Afterwards: loads, tendons (midas_tendon_generator), stages, combinations."""
+    """NOT the usual way: PSC I-girder decks are made with psc_make_mct, which copies the user's reference model for any span; this tool refuses unless psc_other_layout=true, which needs the user's own words. Deck of precast post-tensioned PSC I-girders with a cast slab, several simple spans or more than 4 lanes: Composite-I sections hanging from the top of the slab, solid end blocks with tapers and tapered groups, bearing lines inside the girder ends, diaphragms below the slab, weightless slab strips side by side out to the deck edge, a row of nodes for each crash barrier (barrier_from_edge), rigid links and bearings, load cases of girder and slab, and the input for midas_construction_stage. Ask the user for every size. Returns a preview with a plan number. Afterwards: loads, tendons (midas_tendon_generator), stages, combinations."""
     return plan('PSC deck '+deck.name, lambda p: pscdeck.deck(p, deck))
 
 @tool('midas_bearing_generator', ADD)

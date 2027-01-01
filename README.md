@@ -36,9 +36,9 @@ The installer adds the server `midas-civil` to your Codex settings (`.codex\conf
 Then try:
 
 - *"Check a 30 m PSC girder with psc_design_check and list the assumed inputs."*
-- *"Make the 30 m PSC model, import it, run the analysis and compare the reactions."*
-- *"Make a 30 m bridge with 3 girders at 3 m. Ask me for everything that is missing."*
-- *"Make the detailed PSC girder deck: 24 m girders, end blocks, diaphragms, slab strips to the deck edge. Show me the 3D view."*
+- *"Make the 35 m PSC I-girder model with psc_make_mct, import it, run the analysis and compare the reactions."*
+- *"Make a 20 m RCC T-beam bridge with 3 girders at 2.8 m. Ask me for everything that is missing."*
+- *"PSC I-girder deck, 40 m span, 11 m wide, 4 girders: make the MCT and tell me depth, strands and the checks."*
 - *"Put on wearing coat, crash barriers and IRC live load. Show the preview first."*
 - *"Check the model before analysis, and check the results after it."*
 - *"Compare girder depths of 1.6, 1.8 and 2.0 m: moment, deflection and concrete."*
@@ -75,6 +75,10 @@ A MIDAS report copies MIDAS values and makes no IRC design check. The **IRC:112 
 
 The generators only show a preview with warnings. Nothing is written until you say yes. Every value is then read back, and a refused step is undone. For big changes ask for a checkpoint first.
 
+## PSC I-girder decks
+
+There is one way to make them: `psc_make_mct`. It fits a complete 30 m reference model to the span you ask for (20 to 45 m checked): same slab strips, diaphragms, bearings, groups, load layout, construction stages and combinations. The deck stops at the girder ends, and the girders have solid ends, tapers and a wide bulb. `girder_shape="mct"` takes the narrower girder of the reference file instead. It runs the design checks first, chooses the strands, and reads the file back against the reference. Without Codex, double-click `PSC Section Optimizer\MAKE MCT.bat`. The other generators refuse a PSC I-girder deck and point to this tool.
+
 ## Load combinations
 
 Codex can make the IRC:6-2017 combinations (Tables B.2 and B.3) directly in the open model. It shows a preview first and writes only after you say yes. It reads every factor back, updates its own combinations when you run it again, and does not touch yours. See the [server README](MIDAS%20MCP%20Server/README.md#load-combinations) for what is not covered. Save the model before the first use.
@@ -110,7 +114,7 @@ To remove it, delete the lines between the two `midas-civil` marks in `.codex\co
 | Folder | What it is |
 |---|---|
 | `MIDAS MCP Server` | The server, its tests and the [list of tools and limits](MIDAS%20MCP%20Server/README.md) |
-| `PSC Section Optimizer` | PSC I-girder sizing to IRC:6-2017 and IRC:112-2020, Excel workbook and MCT writer |
+| `PSC Section Optimizer` | PSC I-girder sizing to IRC:6-2017 and IRC:112-2020, Excel workbook, and the MCT writer: every span is the 30 m reference model (`program/ref_30m.mct`) fitted to the span |
 
 The official MIDAS API runs no IRC:112 RC or PSC design and no composite steel design. Codex can set the IRC code; run that design inside Civil NX. The [server README](MIDAS%20MCP%20Server/README.md#audit-list-what-is-covered) says what is covered and what is not.
 

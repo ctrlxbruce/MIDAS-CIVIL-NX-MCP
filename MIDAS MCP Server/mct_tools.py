@@ -45,10 +45,12 @@ def run_psc(script, args, timeout=3600):
     r = subprocess.run([sys.executable, '-X', 'utf8', p]+args, cwd=os.path.join(PSC, 'program'), stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf8', errors='replace', timeout=timeout)
     return r.returncode, (r.stdout+'\n'+r.stderr).strip()
 
-def psc_args(span=None, width=None, girders=None, special_vehicle=None, option=None, inputs=None):
+def psc_args(span=None, width=None, girders=None, special_vehicle=None, option=None, inputs=None, depth=None, strands=None, optimised=False, shape=None):
     a = []
-    for k, v in (('--span', span), ('--width', width), ('--n', girders), ('--option', option)):
+    for k, v in (('--span', span), ('--width', width), ('--n', girders), ('--option', option), ('--depth', depth), ('--strands', strands)):
         if v is not None: a += [k, '%g' % v]
+    if optimised: a.append('--optimised')
+    if shape and shape != 'wide': a += ['--shape', shape]
     if special_vehicle is not None: a += ['--sv', '1' if special_vehicle else '0']
     for k, v in (inputs or {}).items():
         if not re.fullmatch(r'[A-Za-z_]\w*', k): raise ValueError('bad input name '+k)

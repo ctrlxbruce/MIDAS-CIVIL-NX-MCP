@@ -1,8 +1,8 @@
 # MIDAS Civil NX MCP server
 
-Lets Claude Code or OpenAI Codex work in Civil NX: make the PSC I-girder model, import it, analyse it and read results.
+Lets Claude Code or OpenAI Codex work in Civil NX: make the PSC I-girder model of any span as a copy of the reference model, import it, analyse it and read results.
 
-**State on 30-12-2026: this version is tested with a simulated MIDAS (3194 checks). Its hand calculation tools repeat 184 published examples and formulas, 808 values: [VERIFICATION.md](VERIFICATION.md). On real Civil NX the 10 m and 20 m beams and an imported PSC girder model gave the right results; the grillage, moving load, stage and prestress generators were corrected after that test and are not proven there yet.** Run `LIVE TEST.bat` before you trust it.
+**State on 01-01-2027: this version is tested with a simulated MIDAS (3937 checks). Its hand calculation tools repeat 208 published examples and formulas, 850 values: [VERIFICATION.md](VERIFICATION.md). On real Civil NX the 10 m and 20 m beams and an imported PSC girder model gave the right results; the grillage, moving load, stage and prestress generators were corrected after that test and are not proven there yet.** Run `LIVE TEST.bat` before you trust it.
 
 ## How it is built
 
@@ -31,7 +31,7 @@ Lets Claude Code or OpenAI Codex work in Civil NX: make the PSC I-girder model, 
 2. Install Python 3.11 or newer, then run `SETUP.bat`.
 3. In Civil NX open **Apps > API Settings** and press **Connect**. The status must say Connected. Compare the Base URL with the India server; if it differs, put your URL in `MIDAS_BASE_URL`.
 4. The server first looks for a stored key, then for the key Civil NX keeps in the Windows registry. If neither is found, run `SET KEY.bat`. Never paste the key in chat.
-5. Open a new, empty model and run `LIVE TEST.bat`. It checks a 10 m beam (reactions 50 kN, moment 250 kNm, deflection 12.86 mm), then a 20 m beam made by the new generator (625 kNm), then the other generators, each on a new model (RCC T-beam 24 m, box girder 40 m, steel truss 30 m, loads, moving load, combinations, stages, prestress, sections), then your PSC model. An error in a generator is written down and the test goes on; the summary at the end names every step that needs a look. A copy of the model that is open is kept in `work\studies`.
+5. Open a new, empty model and run `LIVE TEST.bat`. It checks a 10 m beam (reactions 50 kN, moment 250 kNm, deflection 12.86 mm), then a 20 m beam made by the new generator (625 kNm), then the other generators, each on a new model (RCC T-beam 24 m, box girder 40 m, steel truss 30 m, loads, moving load, combinations, stages, prestress, sections, PSC I-girder 25 m and 40 m), then the 30 m PSC reference model. An error in a generator is written down and the test goes on; the summary at the end names every step that needs a look. A copy of the model that is open is kept in `work\studies`.
 6. Claude Code: open this folder and approve the server `midas-civil`, or run the `claude mcp add` line that SETUP prints to have it in every folder.
    Codex: `INSTALL.bat` of the GitHub package adds the server by itself. By hand: copy the lines of `codex_config.toml` into `.codex\config.toml` in your user folder.
 
@@ -64,7 +64,7 @@ The server has 189 tools. **Generators never write by themselves**: they return 
 | Tool | Use |
 |---|---|
 | `midas_bridge_generator` | Beam, grillage, box girder, slab and steel composite bridges from one strict input |
-| `midas_psc_deck_generator` | Precast PSC I-girder deck in full detail: solid end blocks with tapers, bearing lines inside the girder ends, diaphragms below the slab, slab strips side by side to the deck edge, a row of nodes for each crash barrier, rigid links and bearings, input for the stages |
+| `midas_psc_deck_generator` | Only on the user's own word (`psc_other_layout`): decks that `psc_make_mct` cannot make, such as several spans or more than 4 lanes. Precast PSC I-girder deck in full detail: solid end blocks with tapers, bearing lines inside the girder ends, diaphragms below the slab, slab strips side by side to the deck edge, a row of nodes for each crash barrier, rigid links and bearings, input for the stages |
 | `midas_truss_generator`, `midas_arch_generator` | Pratt, Howe and Warren trusses; bowstring and deck arches, with floor, bracing and bearings. With or without stringers; the answer names the groups for the load tools |
 | `midas_hydration_heat` | Heat of hydration of a pile cap or raft poured in lifts, with an own temperature calculation beside it |
 | `midas_alignment`, `midas_material_library`, `midas_section_generator` | Curves and grades, materials, sections (also steel box, angle, channel, tee, double, Indian database, Super-T, tapered, and tapered composite) |
@@ -107,7 +107,8 @@ The server has 189 tools. **Generators never write by themselves**: they return 
 | `midas_result_tables`, `midas_combination_parts` | Finds a result table by words; share of every load case in one combination |
 | `midas_design_code` | Sets IRC:112-2020, IRC:24-2010 and others for the Civil NX design window |
 | `midas_rc_design`, `midas_psc_design`, `midas_steel_design`, `midas_bridge_rating` | Designs that the official API can run (see Limits) |
-| `irc_rc_section_check`, `psc_design_check`, `psc_design_report`, `psc_make_mct` | Own preliminary IRC:112 checks |
+| `psc_make_mct` | **PSC I-girder deck of any span (20 to 45 m checked): the 30 m reference model fitted to the span.** Same groups, load layout, stages and combinations; deck flush with the girder ends; girder with a wide bulb, or the girder of the reference file with `girder_shape="mct"`; the file is read back against the reference |
+| `irc_rc_section_check`, `psc_design_check`, `psc_design_report` | Own preliminary IRC:112 checks |
 | `irc_section_capacity` | Column, pile or any concrete section: axial force with bending about both axes, interaction, moment-curvature, slenderness limit |
 
 **Calculations to IRC:112-2020 and IRC:6-2017 with their amendments (no MIDAS needed)**

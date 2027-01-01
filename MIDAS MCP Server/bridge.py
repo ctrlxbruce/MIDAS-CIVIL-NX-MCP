@@ -298,6 +298,13 @@ def roles(nl, ng):
     return lambda i, j: 'fixed' if i == 0 and j == 0 else 'cross' if i == 0 else 'long' if j == 0 else 'free'
 
 # ------------------------------------------------------------------ the bridge
+PSC_WAY = 'PSC I-girder decks are not built in this form. Use psc_make_mct(span, width, girders): it writes the deck of the user\'s reference model for that span, with its loads, stages and combinations; then midas_import_mct into a new model. Only if the user asks in words for a deck which that tool cannot make (skew, curved, continuous, more than 4 lanes), send psc_other_layout=true.'
+PscOther = Annotated[bool, Field(description='Leave it false. true only when the user asks in words for a PSC I-girder deck that psc_make_mct cannot make: skew, curved, continuous, more than 4 lanes')]
+def psc_i(s):
+    """a precast girder with a bottom bulb; the stem of an RCC T-beam has none"""
+    if isinstance(s, CompositeConcrete): s = s.girder
+    if isinstance(s, (Tapered, TaperedComposite)): s = s.start
+    return isinstance(s, SuperT) or isinstance(s, IGirder) and s.bottom_width > 1.05*s.web
 class Girders(Strict): number: Annotated[int, Field(ge=1, le=30)]; spacing: Annotated[float, Field(ge=0)]; section: Union[Section, str]; material: Union[Material, str]
 class Deck(Strict): width: Pos; thickness: Pos; material: Union[Material, str]; weight_in_girder_section: Annotated[bool, Field(description='true: the slab is part of the girder section. false: its weight is added as a load on the girders')]
 class Diaphragm(Strict): at: Annotated[list[float], Field(min_length=1, description='Places in the span, 0 to 1, such as [0, 0.5, 1]')]; section: Union[Section, str]; material: Union[Material, str]
@@ -307,10 +314,11 @@ class Bridge(Strict):
     continuous: Annotated[bool, Field(description='true: one deck over all supports')]; gap: Annotated[Optional[float], Field(gt=0, le=5, description='Between the bearing lines of two simple spans, m')] = None
     skew: Annotated[float, Field(ge=-60, le=60, description='Degrees between the support line and the normal of the axis; + moves the left side forward')] = 0; alignment: Optional[Alignment] = None; bearings: Bearing
     girders: Optional[Girders] = None; deck: Optional[Deck] = None; diaphragms: Optional[Diaphragm] = None; section: Annotated[Optional[Union[Section, str]], Field(description='beam and box')] = None; material: Optional[Union[Material, str]] = None
-    bearing_offsets: Annotated[Optional[list[float]], Field(min_length=1, description='box and slab: distance of each bearing from the axis, + left')] = None; soffit: Annotated[Optional[float], Field(gt=0, description='box: from the node line down to the top of the bearings')] = None; across: Annotated[Optional[int], Field(ge=1, le=200, description='slab: number of plates across')] = None
+    bearing_offsets: Annotated[Optional[list[float]], Field(min_length=1, description='box and slab: distance of each bearing from the axis, + left')] = None; soffit: Annotated[Optional[float], Field(gt=0, description='box: from the node line down to the top of the bearings')] = None; across: Annotated[Optional[int], Field(ge=1, le=200, description='slab: number of plates across')] = None; psc_other_layout: PscOther = False
     @model_validator(mode='after')
     def ok(self):
         need = {'beam': ('section', 'material'), 'box': ('section', 'material', 'bearing_offsets', 'soffit'), 'grillage': ('girders', 'deck'), 'slab': ('deck', 'bearing_offsets', 'across')}[self.kind]; miss = [k for k in need if getattr(self, k) is None]; more = [k for k in ('section', 'material', 'girders', 'deck', 'diaphragms', 'bearing_offsets', 'soffit', 'across') if getattr(self, k) is not None and k not in need+(('diaphragms',) if self.kind == 'grillage' else ())]
+        if self.kind == 'grillage' and self.girders and psc_i(self.girders.section) and not self.psc_other_layout: raise ValueError(PSC_WAY)
         if miss: raise ValueError('missing for kind %s: %s' % (self.kind, ', '.join(miss)))
         if more: raise ValueError('not used for kind %s: %s' % (self.kind, ', '.join(more)))
         if not self.continuous and len(self.spans) > 1 and self.gap is None: raise ValueError('simple spans need gap')
@@ -341,6 +349,9 @@ def bridge(p, q):
                 p.group('BNGR', nm+'Rigid'); p.item('RIGD', n, {'GROUP_NAME': nm+'Rigid', 'DOF': 111111, 'S_NODE': T}); B.put(nm+'Deck', T)
                 if len(T) == 1: p.warn.append('One bearing per support does not hold the box against turning.')
     if q.kind == 'grillage':
+        if isinstance(q.girders.section, str) and not q.psc_other_layout:
+            x = next((v for v in p.now('SECT').values() if v.get('SECT_NAME') == q.girders.section), {})
+            if x.get('SECTTYPE') == 'PSC' or x.get('SECTTYPE') in ('COMPOSITE', 'TAPERED') and (x.get('SECT_BEFORE') or {}).get('SHAPE') in ('CI', 'CPCI', 'PC', 'PSCI'): raise MidasError(PSC_WAY)
         g = q.girders; cast = (CompositeConcrete, CompositeI, CompositeTub, TaperedComposite, TaperedTub); own = not q.deck.weight_in_girder_section
         if own and isinstance(g.section, TaperedTub): g = g.model_copy(update={'section': g.section.model_copy(update={x: getattr(g.section, x).model_copy(update={'weigh_slab': False}) for x in ('start', 'end')})})
         elif own and isinstance(g.section, cast): g = g.model_copy(update={'section': g.section.model_copy(update={'weigh_slab': False})})              # else MIDAS and the load case both weigh the slab

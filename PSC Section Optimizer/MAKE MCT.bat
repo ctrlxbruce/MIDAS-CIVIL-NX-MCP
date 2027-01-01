@@ -3,23 +3,21 @@ cd /d "%~dp0"
 set "PY=%LOCALAPPDATA%\Programs\Python\Python314\python.exe"
 if not exist "%PY%" set "PY=py"
 if not "%~1"=="" goto args
-echo Save and close PSC_Section_Optimization.xlsx first.
+echo Loads, construction stages and combinations are those of the 30 m reference model; girders with a wide bulb.
 echo.
 set "SPAN="
+set "WIDTH="
 set "GIR="
 set /p "SPAN=Span in metres (press Enter for the option chosen in the workbook): "
 if not defined SPAN goto book
-echo.
-echo Girder:  press Enter for the optimised girder of this span
-echo          type 1 for the 1.8 m deep girder of the reference 30 m model (24 to 32 m)
-set /p "GIR=Girder: "
-if "%GIR%"=="1" goto fixed
-"%PY%" "program\make_mct.py" --span %SPAN%
-goto end
-:fixed
-"%PY%" "program\make_mct.py" --span %SPAN% --girder 1800
+set /p "WIDTH=Deck width in metres (Enter = 8.4): "
+set /p "GIR=Number of girders (Enter = 3): "
+if not defined WIDTH set "WIDTH=8.4"
+if not defined GIR set "GIR=3"
+"%PY%" "program\make_mct.py" --span %SPAN% --width %WIDTH% --n %GIR%
 goto end
 :book
+echo Save and close PSC_Section_Optimization.xlsx first.
 "%PY%" "program\make_mct.py"
 goto end
 :args

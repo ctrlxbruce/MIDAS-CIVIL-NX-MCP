@@ -1,10 +1,10 @@
-"""Writes a MIDAS Civil NX .mct of the optimised PSC I-girder deck, for any span the optimiser can solve.
-python make_mct.py                     option chosen on Input (in_sel) of PSC_Section_Optimization.xlsx
-python make_mct.py --span 36           best section of the Other Spans search (searched now if it is not stored); also --n 3 --sv 1 --width 8.4 --set zone=5
-python make_mct.py --span 30 --girder 1800      the 1.8 m girder and the cable layout of the reference 30 m model, strands chosen for the span
-python make_mct.py --span 40 --girder-only      no slab strips: girders and diaphragms only, wheel loads put on the girders by statics
-Stressing, stages, temperature and combinations are those of the reference model "30m span corrected.mct" (31-12-2026).
-Command formats are copied from a file that was imported in MIDAS Civil NX (mct_template.txt). Units kN, mm."""
+"""Writes a MIDAS Civil NX .mct of a PSC I-girder deck for any span. Model, load layout, construction stages and combinations are those of the reference model ref_30m.mct ("30m span corrected.mct"), see ref_mct.py.
+python make_mct.py --span 35                    girder of the reference shape: depth by the span / depth ratio of the reference, cables in one row, strands chosen by the IRC:112 checks; --span 30 gives the reference file itself
+python make_mct.py --span 35 --width 11 --n 4   also --depth 2.2 --strands 16 --set zone=5
+python make_mct.py                              the optimised girder chosen on Input (in_sel) of PSC_Section_Optimization.xlsx, in the same layout
+python make_mct.py --span 36 --optimised        best section of the Other Spans search (searched now if it is not stored), in the same layout
+python make_mct.py --span 40 --girder-only      the one exception: no slab strips, girders and diaphragms only, wheel loads put on the girders by statics (older layout, mct_template.txt)
+Units kN, mm."""
 import argparse, json, math, os, re, sys
 from psc_engine import *
 from irc_loads import wind, gradient
@@ -408,6 +408,9 @@ def fixed(P, s):
     raise SystemExit('no cable set passes for this girder at this span; nothing was written')
 def pick(o):
     """(P, s, cab, DF) from the workbook, the stored results or a new search"""
+    if not getattr(o, 'girder_only', False) and not getattr(o, 'optimised', False) and not getattr(o, 'option', None) and (getattr(o, 'girder', None) or getattr(o, 'depth', None) or getattr(o, 'strands', None) or getattr(o, 'as_given', False) or any(v is not None for v in (o.span, o.width, o.n)) or o.set):
+        import ref_mct; from optimize import valid
+        return ref_mct.reference(o, defaults, judge, valid)
     X = os.path.abspath(o.book or os.path.join(TOP, 'PSC_Section_Optimization.xlsx')); jf = os.path.join(HERE, 'results', os.path.splitext(os.path.basename(X))[0]+'.json')
     if getattr(o, 'girder', None):
         from optimize import read, valid
@@ -433,9 +436,36 @@ def pick(o):
         cn = [o.n] if o.n else [int(v) for v in nums(ex.get('counts', '3,4'))]; cs = [dict(P1, n=v) for v in cn]; print('Searching %g m ...' % P1['Lee']); r = run(cs); c = [(p, best(r[i])) for i, p in enumerate(cs)]; c = [t for t in c if t[1]]
         if not c: raise SystemExit('no section passed at this span and width; try more girders with --n')
     p, q = min(c, key=lambda t: t[1]['cost']*t[0]['n']); return dict(P1, n=int(p['n'])), q['s'], q['cab'], q['DF']
+def layout_of(P, s, cab, DF, out, force=False, flush=True):
+    """writes the deck in the layout of the reference model and checks the file"""
+    import ref_mct as R, check_ref
+    opt = not P.get('cub')
+    if opt:                               # optimised section: ends, slab weight and special vehicle of the reference; tension in the frequent combination with the crack width of Table 12.1 instead
+        P = dict(P, **R.GEO, gc=25., wet=6.5, twc=.065, gwc=22., SV=1, strict=0); DF = sharing(P, s)
+    q = evaluate(P, s, cab, DF)
+    if not q.get('st'): raise SystemExit('the cables do not fit in this section; nothing was written')
+    same = P['Lee'] == 30 and P['B'] == 8.4 and P['n'] == 3 and s == R.REF and cab == dict(n1=4, n2=0, ns=12); bad = judge(dict(P, row=P.get('row') or .1), s, cab, q)
+    if bad and not force and not same: raise SystemExit('design checks not passed: %s; nothing was written (--force writes it anyway)' % '; '.join(bad))
+    for k, ok in (('zone', (2,3,4,5)), ('soil', (1,2,3))):
+        if P[k] not in ok: raise SystemExit('%s must be one of %s' % (k, ok))
+    pts = [[(x*1000, y*1000, z*1000, b) for x, y, z, b in p] for p in model(P, s, cab, DF)['pts']] if opt else R.cables(P, s, cab, q)
+    r = R.build(P, s, cab, q, pts, torsion(P, s, P['Lee']-2*P['off']), flush=flush); t = R.write(r, 'PSC I-girder deck %g m' % P['Lee']); err, info, o, _ = check_ref.report(t); os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    if os.path.exists(out): import shutil; shutil.copy2(out, out[:-4]+'_previous.mct')
+    open(out, 'w', encoding='cp1252', newline='\r\n').write(t); print('\n'.join(o))
+    print('Blocks with other values than the reference: '+(', '.join(dict.fromkeys(x.split(' ')[0] for x in info if x[0] == '*')) or 'none'))
+    if err: os.replace(out, out+'.FAILED'); print('\n'.join('  ERROR '+b for b in err)); raise SystemExit('the file did not pass its own checks; kept as %s.FAILED' % os.path.basename(out))
+    st = r['st']; h = r['hog']; w = q.get('w') or (0, 0, 0)
+    for k in st: print('%-6s stirrups %d at %d: %.0f mm2/m, needed %.0f; slab joint %.0f mm2/m, needed %.0f' % (k, st[k]['d'], st[k]['p'], st[k]['given'], st[k]['need'], st[k]['js'], st[k]['need_joint']))
+    print('Hogging by the vertical earthquake alone: M_Ed about %.0f, M_Rd about %.0f kNm%s' % (h['Me'], h['Mr'], '' if h['ok'] else '  NOT ENOUGH, more top bars are needed')); print('Quasi-permanent stress at the soffit %.2f MPa (+ compression); crack width %s' % (min(v['qp'] for v in q['st']), '%.3f mm in the frequent combination (limit 0.2)' % w[0] if w[0] and w[0] < 9 else 'not worked out'))
+    if same and bad: print('This is the girder of the reference model with its loads, bars and cables%s. The own check finds: ' % ('; only the deck ends are flush with the girders' if flush else '')+'; '.join(bad))
+    print('Girder M%d %.2f m deep, flanges %g / %g mm, web %g mm, %d cables of %d strands, %d girders' % (s['fck'], s['D'], s['bt']*1000, s['bb']*1000, s['bw']*1000, cab['n1']+cab['n2'], cab['ns'], P['n'])); print('DONE: '+out)
 def main():
-    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument('--span', type=float); a.add_argument('--width', type=float); a.add_argument('--n', type=int); a.add_argument('--sv', type=int); a.add_argument('--girder', choices=list(GIRDER), help='girder of fixed size instead of the optimised one: 1800 = the 1.8 m girder of the reference 30 m model with its cable layout, strands chosen here (--set ns=12 fixes them), special vehicle included'); a.add_argument('--option', type=int, choices=range(1, 7)); a.add_argument('--set', action='append', default=[]); a.add_argument('--out'); a.add_argument('--girder-only', action='store_true', help='no slab strips; loads on the girders, live load shared by statics'); a.add_argument('--book', help='workbook written by optimize.py, if not the one in the project folder'); a.add_argument('--force', action='store_true', help='write the file even if a design check fails'); o = a.parse_args()
-    P, s, cab, DF = pick(o); q = evaluate(P, s, cab, DF)
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument('--span', type=float); a.add_argument('--width', type=float); a.add_argument('--n', type=int); a.add_argument('--sv', type=int); a.add_argument('--girder', choices=list(GIRDER), help='1800 = 1.8 m deep girder at any span; the same as --depth 1.8'); a.add_argument('--depth', type=float, help='girder depth in m instead of span / 15.7'); a.add_argument('--strands', type=int, help='strands in each cable instead of the fewest that pass'); a.add_argument('--shape', choices=('wide', 'mct'), default='wide', help='wide = bulb wider than the end block, as in the pictures of the user (default); mct = girder of the 30 m reference file'); a.add_argument('--optimised', action='store_true', help='with --span: section of the optimiser instead of the reference shape'); a.add_argument('--option', type=int, choices=range(1, 7)); a.add_argument('--set', action='append', default=[]); a.add_argument('--out'); a.add_argument('--girder-only', action='store_true', help='no slab strips; loads on the girders, live load shared by statics'); a.add_argument('--book', help='workbook written by optimize.py, if not the one in the project folder'); a.add_argument('--force', action='store_true', help='write the file even if a design check fails'); a.add_argument('--as-given', action='store_true', help='end strips as in the 30 m file, 900 mm past the girder ends'); o = a.parse_args()
+    P, s, cab, DF = pick(o)
+    if not o.girder_only:
+        if o.sv == 0: print('The special vehicle stays in the model, as in the reference.')
+        return layout_of(P, s, cab, DF, o.out or os.path.join(TOP, 'MCT', 'PSC_%gm_%dG%s%s.mct' % (P['Lee'], P['n'], '' if P['B'] == 8.4 else '_%gm wide' % P['B'], '_mct girder' if P.get('cub') else '_optimised' if o.optimised or o.option or not any(v is not None for v in (o.span, o.width, o.n, o.depth, o.strands)) and not o.set else '')), o.force, not o.as_given)
+    q = evaluate(P, s, cab, DF)
     if not q.get('st'): raise SystemExit('the cables do not fit in this section; nothing was written')
     bad = judge(P, s, cab, q)
     if bad and not o.force: raise SystemExit('design checks not passed: %s; nothing was written (--force writes it anyway)' % '; '.join(bad))

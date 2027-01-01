@@ -431,6 +431,8 @@ def midas_combination(combinations: Annotated[list[Combo], Field(min_length=1, m
 
 # ------------------------------------------------------------------ your PSC I-girder tools
 Inputs = Annotated[Optional[dict[str, float]], Field(description='Other inputs of the PSC workbook by code name, such as {"zone": 5, "ts": 0.24}')]
+Depth = Annotated[Optional[float], Field(ge=.8, le=4, description='Girder depth, m. Empty = about span / 19 (1.56 m at 30 m); for girder_shape mct 1.8 m at 30 m')]; Strands = Annotated[Optional[int], Field(ge=5, le=27, description='Strands in each cable. Empty = the fewest that pass every check')]; Optimised = Annotated[bool, Field(description='true = with a span: section of the optimiser instead of girder_shape. Only when the user asks for it')]
+Shape = Annotated[Literal['wide', 'mct'], Field(description='wide = the look the user wants: bulb wider than the end block, flange 750, web 300, bulb 1000 mm at 30 m. mct = girder of the 30 m reference file (1.8 m deep, flanges 650 mm), only when the user asks for it. Loads, stages and combinations are the same in both')]
 def psc_job(kind, script, args, done):
     def go():
         c, t = mct_tools.run_psc(script, args)
@@ -439,25 +441,25 @@ def psc_job(kind, script, args, done):
     return wait(job(kind, go), 25)
 
 @tool('psc_design_check', RO)
-def psc_design_check(span: Annotated[Optional[float], Field(ge=12, le=50, description='m, joint to joint. Empty = option chosen in the workbook')] = None, width: Annotated[Optional[float], Field(ge=5, le=30)] = None, girders: Annotated[Optional[int], Field(ge=2, le=12)] = None,
-                     special_vehicle: Optional[bool] = None, option: Annotated[Optional[int], Field(ge=1, le=6)] = None, inputs: Inputs = None) -> str:
+def psc_design_check(span: Annotated[Optional[float], Field(ge=12, le=50, description='m, joint to joint. With a span the girder is fitted to it, see girder_shape; empty = option chosen in the workbook')] = None, width: Annotated[Optional[float], Field(ge=5, le=30, description='Deck width, m; empty = 8.4')] = None, girders: Annotated[Optional[int], Field(ge=2, le=12, description='empty = 3')] = None,
+                     special_vehicle: Optional[bool] = None, option: Annotated[Optional[int], Field(ge=1, le=6)] = None, inputs: Inputs = None, depth: Depth = None, strands: Strands = None, optimised: Optimised = False, girder_shape: Shape = 'wide') -> str:
     """Preliminary PSC I-girder check to IRC:6-2017 and IRC:112-2020 with the user's own engine (not MIDAS). A new span may search for minutes: then use midas_job_status."""
-    return psc_job('psc design check', os.path.join(HERE, 'psc_check.py'), mct_tools.psc_args(span, width, girders, special_vehicle, option, inputs), lambda t: json.loads(t[t.index('JSON:')+5:].split('\n')[0]))
+    return psc_job('psc design check', os.path.join(HERE, 'psc_check.py'), mct_tools.psc_args(span, width, girders, special_vehicle, option, inputs, depth, strands, optimised, girder_shape), lambda t: json.loads(t[t.index('JSON:')+5:].split('\n')[0]))
 
 @tool('psc_make_mct', ADD)
-def psc_make_mct(span: Annotated[Optional[float], Field(ge=12, le=50, description='m, joint to joint. Empty = option chosen in the workbook')] = None, width: Annotated[Optional[float], Field(ge=5, le=30)] = None, girders: Annotated[Optional[int], Field(ge=2, le=12)] = None,
-                 special_vehicle: Optional[bool] = None, option: Annotated[Optional[int], Field(ge=1, le=6)] = None, inputs: Inputs = None, girder_1800: Annotated[bool, Field(description='true = the usual 1.8 m deep girder, for spans of 24 to 32 m, with the special vehicle; its cables are chosen for the span. false = the optimised girder')] = False) -> str:
-    """Writes a complete .mct model of the PSC I-girder deck (sections, cables, stages, IRC loads, combinations) as a new file and checks it. Crash barriers are nodal loads on their own row of nodes, all other loads beam loads from the deck top (type Offset). Stressing, stages, temperature and combinations follow a checked 30 m deck, so here the permanent loads and the prestress come into the combinations from the stage results (CS). Returns the path for midas_import_mct and the hand totals of reactions to compare."""
+def psc_make_mct(span: Annotated[Optional[float], Field(ge=12, le=50, description='m, joint to joint. With a span the girder is fitted to it, see girder_shape; empty = option chosen in the workbook')] = None, width: Annotated[Optional[float], Field(ge=5, le=30, description='Deck width, m; empty = 8.4')] = None, girders: Annotated[Optional[int], Field(ge=2, le=12, description='empty = 3')] = None,
+                 special_vehicle: Optional[bool] = None, option: Annotated[Optional[int], Field(ge=1, le=6)] = None, inputs: Inputs = None, depth: Depth = None, strands: Strands = None, optimised: Optimised = False, girder_shape: Shape = 'wide') -> str:
+    """The way to make a PSC I-girder deck (simple span, straight, 2 to 4 lanes) for any span. Writes a complete .mct from the user's 30 m reference model fitted to the span: same slab strips, diaphragms, bearings, groups, load cases and load layout (crash barrier as beam load of the outer girders), construction stages and combinations. The deck stops at the girder ends; the girders have end blocks, tapers and a wide bulb (girder_shape). Only what depends on the span changes: length, strips, depth, cables, strands, bars, impact 4.5/(6+L), braking, wind by exposed height. Design checks run first and the file is read back against the reference. Returns the path for midas_import_mct (open a new, empty model before) and the hand totals of reactions to compare. Do not build such a deck with midas_bridge_generator or by single commands."""
     os.makedirs(WORK, exist_ok=True); f = os.path.join(WORK, 'PSC_%s_%s.mct' % ('%gm' % span if span else 'workbook', time.strftime('%Y%m%d-%H%M%S')+'_'+uuid.uuid4().hex[:4]))
-    return psc_job('psc make mct', 'make_mct.py', mct_tools.psc_args(span, width, girders, special_vehicle, option, inputs)+(['--girder', '1800'] if girder_1800 else [])+['--out', f],
-                   lambda t: {'path': f, 'expected_counts': mct_tools.expected(f), 'report': t[-2500:], 'note': 'Site data in the workbook are assumed until the user confirms them.'})
+    return psc_job('psc make mct', 'make_mct.py', mct_tools.psc_args(span, width, girders, special_vehicle, option, inputs, depth, strands, optimised, girder_shape)+['--out', f],
+                   lambda t: {'path': f, 'expected_counts': mct_tools.expected(f), 'report': t[-2500:], 'note': 'Wind, temperature and earthquake are those of the reference model (Zone IV, medium soil, unless zone or soil was given in inputs); the user must confirm them for the site.'})
 
 @tool('psc_design_report', RO)
-def psc_design_report(title: str = 'Preliminary PSC I-girder design check', span: Annotated[Optional[float], Field(ge=12, le=50, description='m, joint to joint. Empty = option chosen in the workbook')] = None, width: Annotated[Optional[float], Field(ge=5, le=30)] = None, girders: Annotated[Optional[int], Field(ge=2, le=12)] = None,
-                      special_vehicle: Optional[bool] = None, option: Annotated[Optional[int], Field(ge=1, le=6)] = None, inputs: Inputs = None, folder: Folder = None) -> str:
+def psc_design_report(title: str = 'Preliminary PSC I-girder design check', span: Annotated[Optional[float], Field(ge=12, le=50, description='m, joint to joint. With a span the girder is fitted to it, see girder_shape; empty = option chosen in the workbook')] = None, width: Annotated[Optional[float], Field(ge=5, le=30, description='Deck width, m; empty = 8.4')] = None, girders: Annotated[Optional[int], Field(ge=2, le=12, description='empty = 3')] = None,
+                      special_vehicle: Optional[bool] = None, option: Annotated[Optional[int], Field(ge=1, le=6)] = None, inputs: Inputs = None, depth: Depth = None, strands: Strands = None, optimised: Optimised = False, girder_shape: Shape = 'wide', folder: Folder = None) -> str:
     """Excel and PDF design report of the PSC I-girder: section, cables, every check to IRC:6-2017 and IRC:112-2020 with value and limit, and the inputs that are still assumed. Made by the user's own engine, not by MIDAS: the MIDAS IRC:112 PSC design report can only be exported in the Civil NX window."""
     f = place(folder)
-    return psc_job('psc design report', os.path.join(HERE, 'psc_check.py'), mct_tools.psc_args(span, width, girders, special_vehicle, option, inputs), lambda t: report.design(f, title, json.loads(t[t.index('JSON:')+5:].split('\n')[0])))
+    return psc_job('psc design report', os.path.join(HERE, 'psc_check.py'), mct_tools.psc_args(span, width, girders, special_vehicle, option, inputs, depth, strands, optimised, girder_shape), lambda t: report.design(f, title, json.loads(t[t.index('JSON:')+5:].split('\n')[0])))
 
 import tools_safety, tools_checks, tools_model, tools_loads, tools_analysis, tools_design, tools_output, tools_study, tools_extra, tools_facts, tools_general, tools_more, tools_irc
 if __name__ == '__main__': mcp.run()

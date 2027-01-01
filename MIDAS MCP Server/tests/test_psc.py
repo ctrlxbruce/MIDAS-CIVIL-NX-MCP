@@ -7,7 +7,7 @@ from test_model import grid, M40, M45, POT
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import checks, detail, solidview
 G = {'shape': 'i_girder', 'name': 'G', 'depth': 2.1, 'top_width': .85, 'top_thickness': .15, 'top_haunch': .1, 'web': .28, 'bottom_haunch': .12, 'bottom_width': .75, 'bottom_thickness': .3}
-D = {'version': '1.0', 'name': 'P', 'girder_lengths': [24], 'bearing_inset': .5, 'girders': 4, 'spacing': 3, 'girder': G, 'girder_material': M45, 'end_block': {'length': 2, 'taper': 2}, 'deck_width': 12, 'slab_thickness': .225, 'slab_material': M40, 'diaphragms': {'end_thickness': .3, 'inner': [.5], 'inner_thickness': .3}, 'barrier_from_edge': .169, 'bearings': {'kind': 'pot_or_spherical', 'height': .3, 'vertical': 1e7}}
+D = {'version': '1.0', 'name': 'P', 'psc_other_layout': True, 'girder_lengths': [24], 'bearing_inset': .5, 'girders': 4, 'spacing': 3, 'girder': G, 'girder_material': M45, 'end_block': {'length': 2, 'taper': 2}, 'deck_width': 12, 'slab_thickness': .225, 'slab_material': M40, 'diaphragms': {'end_thickness': .3, 'inner': [.5], 'inner_thickness': .3}, 'barrier_from_edge': .169, 'bearings': {'kind': 'pot_or_spherical', 'height': .3, 'vertical': 1e7}}
 P4 = ['P G%d' % i for i in (1, 2, 3, 4)]
 async def main():
     async with Run('psc deck') as r:
@@ -56,6 +56,7 @@ async def main():
         new(); p, q = await gen(barrier_from_edge=1.5); t('barrier over the girder is told', any('No own row' in x for x in p['warnings']), p['warnings'])
         new(); p, q = await gen(end_block={'length': .5, 'taper': .5}); t('steep taper is told', any('1 in 6' in x for x in p['warnings']) and any('End block 0.50' in x for x in p['warnings']), p['warnings'])
         for n, w, k in (('girder too short', 'too short', {'girder_lengths': [8]}), ('bearing outside the block', 'under the end block', {'end_block': {'length': .3, 'taper': 2}}), ('girders outside the deck', 'outside the deck', {'deck_width': 9}), ('diaphragm at the end', 'between 0 and 1', {'diaphragms': {'end_thickness': .3, 'inner': [0], 'inner_thickness': .3}}), ('database material', 'own values', {'girder_material': dict(M45, midas_database=True)})): new(); await r.no(n, w, 'midas_psc_deck_generator', deck=dict(copy.deepcopy(D), **k))
+        new(); await r.no('deck generator points to psc_make_mct', 'psc_make_mct', 'midas_psc_deck_generator', deck=dict(copy.deepcopy(D), psc_other_layout=False))
         new(); await gen(); await r.no('self weight there already', 'already', 'midas_psc_deck_generator', deck=dict(copy.deepcopy(D), name='Z'))
         # a composite section in the plain grillage must not weigh its slab a second time
         CC = {'shape': 'concrete_composite', 'name': 'CG', 'girder': G, 'slab_width': 2.8, 'slab_thickness': .22, 'girder_E': 34000, 'slab_E': 33000}

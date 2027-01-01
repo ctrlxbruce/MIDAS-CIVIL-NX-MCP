@@ -299,12 +299,15 @@ def layout(P, s, n1, n2, full=False, us=None):
             for k in range(max(0, i-5), i): gap = min(gap, math.hypot(ys[i]-ys[k], zs[i]-zs[k])-need)
     if full: return mid, end, path, gap, np_
     return (mid, end) if gap >= -1e-6 else None
+def drape(P, u):
+    """height of a cable between midspan (0) and the end (1): parabola, or with P['cub'] the spline MIDAS draws through three points (level at midspan, no curvature at the end)"""
+    u = abs(u); return 1.5*u*u-.5*u**3 if P.get('cub') else u*u
 def one_row(P, s, n, full, us):
     """cables of the reference 30 m model: one vertical row in the middle of the web. Midspan 192 mm apart, the lowest P['row'] m above the soffit; ends 350 mm apart, centred on the girder depth"""
     f, D = P['phi'], s['D']; g = max(.192, 2*f); e = max(min(.35, (D-2*P['ez'])/max(n-1, 1)), P['sa']) if n > 1 else 0; y1 = max(P['row'], P['cov']+f/2); y0 = math.floor((D-e*(n-1))/2*100+1e-6)/100
     mid = [round(y1+g*i, 4) for i in range(n)]; end = [round(y0+e*i, 4) for i in range(n)]
     if D < 2*P['ez']+e*(n-1)-1e-9 or y0 < P['ez']-1e-9 or bwe(s) < 2*P['ea']-1e-9 or s['bw'] < f+2*P['cov']-1e-9 or mid[-1] > .6*D: return None
-    L = P['Lee']-2*P['off']; path = [(u, [0.0]*n, [a+(b-a)*u*u for a, b in zip(mid, end)]) for u in us or stations(P, L)]; gap = min([z[i]-z[i-1]-(2*f if u <= .5 else f+min(f, .05)) for u, _, z in path for i in range(1, n)] or [9.])
+    L = P['Lee']-2*P['off']; path = [(u, [0.0]*n, [a+(b-a)*drape(P, u) for a, b in zip(mid, end)]) for u in us or stations(P, L)]; gap = min([z[i]-z[i-1]-(2*f if u <= .5 else f+min(f, .05)) for u, _, z in path for i in range(1, n)] or [9.])
     if full: return mid, end, path, gap, 0
     return (mid, end) if gap >= -1e-6 else None
 def pairs(P, D, n): return max(0, n-int((D-2*P['ez'])/P['sa']+1e-9)-1)        # anchor levels that need two anchors side by side
@@ -340,7 +343,7 @@ def evaluate(P, s, cab, DF, full=False, quick=False):
     lay = cab.get('lay') or layout(P, s, cab['n1'], cab['n2'])
     if lay is None: return dict(ok=False, fail=['cable layout'])
     mid, end = lay; n1, n2, ns = cab['n1'], cab['n2'], cab['ns']; Ap = ns*P['a1']*1e-6; Pj = P['jack']*P['fpk']*Ap*1000; Lg = L+2*P['proj']; Ep = P['Ep']*1000
-    trib = max(S, S/2+(P['B']-(n-1)*S)/2); wsw = pm[0]*P['gc']; wsl = ts*trib*P['gc']; wcb = CB_A*P['gc']*2*max(DF[1]/2, 1/n) if P['dist'] == 1 else CB_A*P['gc']*2/n; wwc = P['twc']*P['gwc']*trib
+    trib = max(S, S/2+(P['B']-(n-1)*S)/2); wsw = pm[0]*P['gc']; wsl = trib*P.get('wet', ts*P['gc']); wcb = CB_A*P['gc']*2*max(DF[1]/2, 1/n) if P['dist'] == 1 else CB_A*P['gc']*2/n; wwc = P['twc']*P['gwc']*trib
     We = (pe[0]-pm[0])*P['gc']; Ls, Lt, pr = P['Ls'], P['Lt'], P['proj']; Mx = We*(Ls*(Ls/2-pr)+Lt/2*(Ls-pr+Lt/3)); Pd = P['tdia']*(D-DIA)*(S-s['bw'])*P['gc']
     xB = Ls-pr+Lt; X = [0.0]+[xB+k/4*(L/2-xB) for k in range(5)]
     if quick: X = X[-1:]
@@ -363,8 +366,8 @@ def evaluate(P, s, cab, DF, full=False, quick=False):
         # cable forces
         u = x/(L/2); F = []; xs = x+pr; lc = Lg/2; uc = (xs-lc)/lc
         for a, b in grp:
-            ym = sum(mid[a:b])/(b-a); ye = sum(end[a:b])/(b-a); yy = ym+(ye-ym)*uc*uc; sl = 2*(ye-ym)/lc*abs(uc); th = 2*(ye-ym)/lc*(1-abs(uc))
-            ev = lambda q_: Pj*math.exp(-(P['mu']*2*(ye-ym)/lc*(q_/lc)+P['kw']*q_)); slope = (Pj-ev(lc))/lc; lset = math.sqrt(P['slip']/1000*Ep*1000*Ap/slope)
+            ym = sum(mid[a:b])/(b-a); ye = sum(end[a:b])/(b-a); yy = ym+(ye-ym)*drape(P, uc); sl = (ye-ym)/lc*(3*abs(uc)-1.5*uc*uc if P.get('cub') else 2*abs(uc))
+            ev = lambda q_: Pj*math.exp(-(P['mu']*(ye-ym)/lc*(1.5*(q_/lc)**2 if P.get('cub') else 2*q_/lc)+P['kw']*q_)); slope = (Pj-ev(lc))/lc; lset = math.sqrt(P['slip']/1000*Ep*1000*Ap/slope)
             if lset > lc: dd = (P['slip']/1000*Ep*1000*Ap-slope*lc*lc)/lc; f = ev(xs)-(2*slope*(lc-xs)+dd); pmax = Pj-slope*lc-dd
             else: f = ev(xs)-(2*slope*(lset-xs) if xs < lset else 0); pmax = Pj-slope*lset
             F.append([f*(b-a), yy, sl, b-a, pmax, lset])

@@ -3,7 +3,7 @@ import math
 from typing import Annotated, Literal, Optional, Union
 from pydantic import Field, model_validator
 from core import MidasError, Strict
-from bridge import Bearing, Build, CompositeConcrete, IGirder, Line, Material, OFF, Pos, TaperedComposite, Zero, bearing, length, line_load, mat, roles, same, section, weight_of
+from bridge import PSC_WAY, Bearing, Build, CompositeConcrete, IGirder, Line, Material, OFF, Pos, PscOther, TaperedComposite, Zero, bearing, length, line_load, mat, roles, same, section, weight_of
 
 class EndBlock(Strict): web: Annotated[Optional[float], Field(gt=0, description='Web at the girder end, m; empty = as wide as the narrower flange (solid block)')] = None; length: Annotated[float, Field(gt=0, description='From the girder end with the thick web, m')]; taper: Annotated[float, Field(gt=0, description='Length in which the web becomes thin, m')]
 class Diaphragms(Strict):
@@ -13,10 +13,11 @@ class PscDeck(Strict):
     bearing_inset: Annotated[float, Field(gt=0, le=3, description='Girder end to bearing line, m')]; girders: Annotated[int, Field(ge=2, le=30)]; spacing: Pos; girder: Annotated[IGirder, Field(description='Precast girder at midspan, without slab')]; girder_material: Union[Material, str]; end_block: Annotated[Optional[EndBlock], Field(description='null = the same section all along')]
     deck_width: Pos; slab_thickness: Pos; haunch: Zero = 0; slab_material: Union[Material, str]; diaphragms: Diaphragms; bearings: Bearing; strip_spacing: Annotated[float, Field(ge=.5, le=3, description='Width of the slab strips along the bridge, m')] = 2.0
     barrier_from_edge: Annotated[Optional[float], Field(gt=0, le=2, description='Centre of mass of the crash barrier from the deck edge, m (0.17 to 0.2 for a usual concrete barrier): makes a row of nodes there on both sides, which carries the barrier as nodal loads in midas_superimposed_load. null = no barrier')] = None
-    edge_beams: Annotated[bool, Field(description='Weightless soft beams along the deck edges; not needed for the barrier load')] = False; stage_cases: Annotated[bool, Field(description='Copies of self weight and wet slab as cases of the type construction stage, for midas_construction_stage; they stay out of the combinations')] = True
+    edge_beams: Annotated[bool, Field(description='Weightless soft beams along the deck edges; not needed for the barrier load')] = False; stage_cases: Annotated[bool, Field(description='Copies of self weight and wet slab as cases of the type construction stage, for midas_construction_stage; they stay out of the combinations')] = True; psc_other_layout: PscOther = False
     @model_validator(mode='after')
     def ok(self):
         g = self.girder
+        if not self.psc_other_layout: raise ValueError(PSC_WAY)
         if g.slab_width or g.slab_thickness: raise ValueError('the girder must be without slab here')
         if (self.girders-1)*self.spacing+g.top_width > self.deck_width+1e-6: raise ValueError('the girders stand outside the deck')
         if self.spacing < g.top_width: raise ValueError('the girders overlap')
