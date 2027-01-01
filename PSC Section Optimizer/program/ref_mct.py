@@ -273,7 +273,11 @@ def traffic(R):
         if mixed: mx[side] = [(name('CA'), d) for d in mixed]
     sv = {side: [(name('SV'), (B-900)/2-300)] for side in 'LR'}
     W = {'CA': 1800, '70R': 1930, 'SV': 1800}; imp = {'CA': impact('A', R['S']/1000-1.8), '70R': impact('RW', R['S']/1000-1.8), 'SV': .0001}
-    def lane(nm, side, d): t = nm.split()[0]; sg = 1 if side == 'L' else -1; o.append((nm, W[t], R['line'][-1] if side == 'L' else R['line'][0], round(sg*(d-last), 3), imp[t]))
+    def lane(nm, side, d):
+        t = nm.split()[0]
+        distance = R.get('lane_' + t.lower(), d-last)
+        o.append((nm, W[t], R['line'][-1] if side == 'L' else R['line'][0],
+                  round(distance if side == 'L' else -distance, 3), imp[t]))
     for side in 'LR': [lane(nm, side, d) for nm, d in sr[side]+r2.get(side, [])]
     for side in 'LR': [lane(nm, side, d) for nm, d in ca[side]]
     for side in 'LR': [lane(nm, side, d) for nm, d in mx.get(side, [])]
@@ -401,4 +405,7 @@ def write(R, project=None):
             l += v
         o.append('        '+l)
     T.put('*SPAN-INFO', o); r = T.get('*DIAGRAM-GROUP')[2]; r[-1] = '    %d' % next(e for e in line[-1] if R['node'][R['el'][e][3]][0] == S/2)
+    if R.get('reviewed'):
+        from reviewed_loads import apply_profile
+        apply_profile(T, R)
     return T.text()

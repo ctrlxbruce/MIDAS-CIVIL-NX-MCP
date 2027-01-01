@@ -448,11 +448,27 @@ def psc_design_check(span: Annotated[Optional[float], Field(ge=12, le=50, descri
 
 @tool('psc_make_mct', ADD)
 def psc_make_mct(span: Annotated[Optional[float], Field(ge=12, le=50, description='m, joint to joint. With a span the girder is fitted to it, see girder_shape; empty = option chosen in the workbook')] = None, width: Annotated[Optional[float], Field(ge=5, le=30, description='Deck width, m; empty = 8.4')] = None, girders: Annotated[Optional[int], Field(ge=2, le=12, description='empty = 3')] = None,
-                 special_vehicle: Optional[bool] = None, option: Annotated[Optional[int], Field(ge=1, le=6)] = None, inputs: Inputs = None, depth: Depth = None, strands: Strands = None, optimised: Optimised = False, girder_shape: Shape = 'wide') -> str:
-    """The way to make a PSC I-girder deck (simple span, straight, 2 to 4 lanes) for any span. Writes a complete .mct from the user's 30 m reference model fitted to the span: same slab strips, diaphragms, bearings, groups, load cases and load layout (crash barrier as beam load of the outer girders), construction stages and combinations. The deck stops at the girder ends; the girders have end blocks, tapers and a wide bulb (girder_shape). Only what depends on the span changes: length, strips, depth, cables, strands, bars, impact 4.5/(6+L), braking, wind by exposed height. Design checks run first and the file is read back against the reference. Returns the path for midas_import_mct (open a new, empty model before) and the hand totals of reactions to compare. Do not build such a deck with midas_bridge_generator or by single commands."""
+                 special_vehicle: Optional[bool] = None, option: Annotated[Optional[int], Field(ge=1, le=6)] = None, inputs: Inputs = None, depth: Depth = None, strands: Strands = None, optimised: Optimised = False, girder_shape: Shape = 'wide',
+                 load_profile: Literal['reference', 'reviewed'] = 'reference',
+                 jack_kn: Annotated[Optional[float], Field(gt=0, allow_inf_nan=False, description='kN per tendon end. Requires reviewed profile and explicit strands.')] = None,
+                 project_loads: Annotated[Optional[dict[str, float]], Field(description='Reviewed MCT only. Optional wind_x, wind_y, uplift, traffic_x, traffic_y in kN/m per girder, transverse_z and lane_70r, lane_sv in metres from the exterior axis. Lane clearances are checked.')] = None) -> str:
+    """For corrected PSC loads use load_profile='reviewed' with span. This uses deck-top barrier offsets, braking over loaded length and separate basic and seismic envelopes. Reference retains the original layout. The way to make a PSC I-girder deck (simple span, straight, 2 to 4 lanes) for any span. Writes a complete .mct from the user's 30 m reference model fitted to the span: same slab strips, diaphragms, bearings, groups, load cases and load layout (crash barrier as beam load of the outer girders), construction stages and combinations. The deck stops at the girder ends; the girders have end blocks, tapers and a wide bulb (girder_shape). Only what depends on the span changes: length, strips, depth, cables, strands, bars, impact 4.5/(6+L), braking, wind by exposed height. Design checks run first and the file is read back against the reference. Returns the path for midas_import_mct (open a new, empty model before) and the hand totals of reactions to compare. Do not build such a deck with midas_bridge_generator or by single commands."""
     os.makedirs(WORK, exist_ok=True); f = os.path.join(WORK, 'PSC_%s_%s.mct' % ('%gm' % span if span else 'workbook', time.strftime('%Y%m%d-%H%M%S')+'_'+uuid.uuid4().hex[:4]))
-    return psc_job('psc make mct', 'make_mct.py', mct_tools.psc_args(span, width, girders, special_vehicle, option, inputs, depth, strands, optimised, girder_shape)+['--out', f],
-                   lambda t: {'path': f, 'expected_counts': mct_tools.expected(f), 'report': t[-2500:], 'note': 'Wind, temperature and earthquake are those of the reference model (Zone IV, medium soil, unless zone or soil was given in inputs); the user must confirm them for the site.'})
+    extra = []
+    if load_profile == 'reviewed':
+        if span is None or optimised or option is not None:
+            raise ValueError('Reviewed loads require a specified span and the standard PSC layout.')
+        extra.append('--reviewed')
+    if jack_kn is not None:
+        if not extra or not strands or 'jack' in (inputs or {}):
+            raise ValueError('jack_kn requires reviewed loads, explicit strands and no jack ratio.')
+        extra.extend(['--jack-kn', str(jack_kn)])
+    if project_loads:
+        if load_profile != 'reviewed':
+            raise ValueError('project_loads requires reviewed mode')
+        extra.extend('--project-load=%s=%r' % (key, value) for key, value in project_loads.items())
+    return psc_job('psc make mct', 'make_mct.py', mct_tools.psc_args(span, width, girders, special_vehicle, option, inputs, depth, strands, optimised, girder_shape)+extra+['--out', f],
+                   lambda t: {'path': f, 'load_profile': load_profile, 'project_loads': project_loads, 'expected_counts': mct_tools.expected(f), 'report': t[-2500:], 'note': 'Verify site wind, temperature and spectrum before use. Project wind and lane overrides apply only to the MCT, not the preliminary optimiser design checks.'})
 
 @tool('psc_design_report', RO)
 def psc_design_report(title: str = 'Preliminary PSC I-girder design check', span: Annotated[Optional[float], Field(ge=12, le=50, description='m, joint to joint. With a span the girder is fitted to it, see girder_shape; empty = option chosen in the workbook')] = None, width: Annotated[Optional[float], Field(ge=5, le=30, description='Deck width, m; empty = 8.4')] = None, girders: Annotated[Optional[int], Field(ge=2, le=12, description='empty = 3')] = None,

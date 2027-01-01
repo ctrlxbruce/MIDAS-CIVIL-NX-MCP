@@ -68,6 +68,13 @@ def compare(B, R):
         if k == '*BEAMLOAD' and lay(T, c) != lay(Q, c): bad.append('%s: type, direction, eccentricity or group differs from the reference: %s' % (c, lay(T, c)))
     return bad, info
 def check(t, ref=None):
+    reviewed = t.startswith('; PSC reviewed loads v1')
+    if reviewed and ref is None:
+        from ref_mct import Blocks
+        from reviewed_loads import prepare_template
+        template = Blocks()
+        prepare_template(template)
+        ref = template.text()
     B, R = read(t), read(ref or open(TEMPLATE, encoding='cp1252').read()); bad, info = compare(B, R); T = table(B); err = bad.append; N, E, G, sec = T['node'], T['el'], T['group'], T['sec']; D = T['D']
     def need(c, m):
         if not c: err(m)
@@ -152,6 +159,10 @@ def check(t, ref=None):
         t_ = k.split()[0]; y = next(y for y in Y if gird[y] == [e for e, _, _ in v]); c = y-v[0][1]; need(len({x[1:] for x in v}) == 1, 'lane %s' % k); need(min(c-lo, hi-c)-half_w[t_] >= clear[t_]-.01, 'lane %s: %.0f mm from the kerb' % (k, min(c-lo, hi-c)-half_w[t_])); need(v[0][2] == .0001 if t_ == 'SV' else abs(v[0][2]-4.5/(6+(S-1800)/1000)) < 6e-4, 'lane %s: impact %g' % (k, v[0][2]))
     case = {F(l)[0][5:]: F(m)[4:] for l, m in zip(D['*MVLDCASE(ID)', ''][::2], D['*MVLDCASE(ID)', ''][1::2])}; need(all(x in lane for v in case.values() for x in v) and set(lane) == {x for v in case.values() for x in v}, 'lanes of the moving cases')
     for t_, d in (('CA', 1300), ('70R', 2650)):
+        if reviewed and t_ == '70R':
+            override = re.search(r'^; PSC lane_70r mm = (.+)$', t, re.M)
+            if override:
+                d = hi - Y[-1] + float(override[1])
         for side in 'LR': need(any(abs(((hi-c) if side == 'L' else (c-lo))-d) < .01 for c in (next(y for y in Y if gird[y] == [e for e, _, _ in lane[x]])-lane[x][0][1] for x in case[t_+' '+side])), '%s %s: no lane %d mm from the kerb as in the reference' % (t_, side, d))
     for side in 'LR':
         v = [n_ for n_ in case['CA '+side]]; c = [(1 if side == 'L' else -1)*((Y[-1] if side == 'L' else Y[0])-lane[x][0][1]) for x in v]; need(all(a-b >= 3500-.01 for a, b in zip(c, c[1:])), 'Class A lanes %s' % side)
@@ -164,6 +175,9 @@ def check(t, ref=None):
         for a, b in zip(v[::3], v[1::3]): need(a in cases and b in cases[a] and b != last, 'combination %s uses %s %s, which does not exist' % (last, a, b))
     # span info, design lists
     sp_ = [int(x) for l in D['*SPAN-INFO', ''] if 'NAME' not in l and 'YES' not in l for x in F(l)[::3] if x]; need(sp_ == ge, '*SPAN-INFO elements'); con = [e for l in D['*PSC-SHEAR-CONNECTOR', ''] for e in ids(F(l)[0])]; need(sorted(con) == ge, 'shear connectors do not cover the girders once')
+    if reviewed:
+        from reviewed_loads import validate
+        bad.extend(validate(T, tot, H))
     for k in ('*PSC-DGN-OPTION', '*PSC-EXPOSURE_CLASS'): need(ids(F(D[k, ''][0])[0]) == ge, k)
     T.update(Y=Y, S=S, gird=gird, strip=strip, dia=dia, lines=lines, xs=xs, H=H, ts=ts, zt=zt, tot=tot, cov=cov, gap=gap, cab=cab)
     return bad, info, T
