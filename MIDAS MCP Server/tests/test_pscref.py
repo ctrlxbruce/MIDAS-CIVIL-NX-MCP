@@ -10,20 +10,22 @@ def block(t, k, case=None):
     r = t.split('\n'+k, 1)[1].split('\n*', 1)[0].split('\n')[1:]; return [l for l in r if l.strip() and not l.lstrip().startswith(';')]
 async def main():
     async with Run('psc reference') as r:
-        t = r.t; s = await r.ok('psc_make_mct', span=30, girder_shape='mct'); x = text(s['path']); K = [k for k in dict.fromkeys(keys(REF)) if ',' not in k]; d = [k for k in K if k not in ('*NODE', '*ELEMENT', '*GROUP', '*SECTION', '*DGN-SECT', '*TDN-PROFILE', '*RIGIDLINK', '*ELTEMPER', '*BSTEMPER', '*BEAMLOAD', '*LINELANE(ID)', '*PSC-DGN-OPTION', '*PSC-PRINT-OPT', '*PSC-EXPOSURE_CLASS', '*PSC-SHEAR-CONNECTOR', '*SPAN-INFO', '*DIAGRAM-GROUP') and re.split(r'\n'+re.escape(k)+r'[ \n]', x)[1:] and re.split(r'\n'+re.escape(k)+r'[ \n]', x)[1].split('\n*')[0] != re.split(r'\n'+re.escape(k)+r'[ \n]', REF)[1].split('\n*')[0]]; t('30 m with the girder of the file: other blocks letter by letter', not d, d)
+        t = r.t; s = await r.ok('psc_make_mct', load_profile="reference", span=30, girder_shape='mct'); x = text(s['path']); K = [k for k in dict.fromkeys(keys(REF)) if ',' not in k]; d = [k for k in K if k not in ('*NODE', '*ELEMENT', '*GROUP', '*SECTION', '*DGN-SECT', '*TDN-PROFILE', '*RIGIDLINK', '*ELTEMPER', '*BSTEMPER', '*BEAMLOAD', '*LINELANE(ID)', '*PSC-DGN-OPTION', '*PSC-PRINT-OPT', '*PSC-EXPOSURE_CLASS', '*PSC-SHEAR-CONNECTOR', '*SPAN-INFO', '*DIAGRAM-GROUP') and re.split(r'\n'+re.escape(k)+r'[ \n]', x)[1:] and re.split(r'\n'+re.escape(k)+r'[ \n]', x)[1].split('\n*')[0] != re.split(r'\n'+re.escape(k)+r'[ \n]', REF)[1].split('\n*')[0]]; t('30 m with the girder of the file: other blocks letter by letter', not d, d)
         def look(x):
             T = C.table(C.read(x)); S = T['sec']; N = T['node']; e = [v for v in T['el'].values() if S[v[1]]['name'] == 'End Slab left'][0]; g = S[2]['end'][0][1]; return N[e[2]][0]-S[8]['b']/2, S[8]['off'], g[0]*2, g[4]*2
         for a in ({'span': 20}, {'span': 30}, {'span': 40}, {'span': 35, 'width': 11, 'girders': 4}):
-            n = '%g m' % a['span']; s = await r.ok('psc_make_mct', **a); x = text(s['path']); t(n+': same commands in the same order', keys(x) == keys(REF)); bad, info = C.compare(C.read(x), C.read(REF)); t(n+': layout of the reference', not bad, bad); t(n+': whole check', not C.check(x)[0], C.check(x)[0])
+            n = '%g m' % a['span']; s = await r.ok('psc_make_mct', load_profile='reference', **a); x = text(s['path']); t(n+': same commands in the same order', keys(x) == keys(REF)); bad, info = C.compare(C.read(x), C.read(REF)); t(n+': layout of the reference', not bad, bad); t(n+': whole check', not C.check(x)[0], C.check(x)[0])
             for k in ('*STLDCASE', '*STAGE-CTRL', '*SPLDCASE', '*SFUNCTION', '*EIGEN-CTRL', '*VEHICLE', '*PSC-DGN-PARAM')+(('*LOADCOMB', '*MVLDCASE')+(('*STAGE  ',) if a['span'] == 30 else ()) if a['span'] in (30, 40) else ()): t(n+': '+k.strip()+' as in the reference', block(x, k) == block(REF, k))
             x0, off, web, bulb = look(x); t(n+': deck stops at the girder end, bulb wider than the end block', abs(x0-525) < .6 and off == ['CT']+['0']*6 and bulb-web > 200, (x0, off, web, bulb))
             c = block(x, '*BEAMLOAD', 'SIDL CB.1'); g = a.get('girders', 3); t(n+': barrier is a beam load of the two outer girders', len(c)*g == 2*len(block(x, '*BEAMLOAD', 'WET CONC.')) and all('YES, 0, LY, ' in l and '-0.008' in l for l in c) and '*CONLOAD' not in x)
             await r.call('midas_project', action='new', confirm=True); i = await r.ok('midas_import_mct', path=s['path']); t(n+': counts after the import', i['result'] == 'counts agree', i)
-        reviewed = dict(span=30, width=8.4, girders=3, depth=1.6, load_profile='reviewed',
+        reviewed = dict(span=30, width=8.4, girders=3, depth=1.6,
                         strands=11, jack_kn=2132.1, inputs={'zone': 2, 'soil': 1},
                         project_loads={'wind_x': .31, 'wind_y': 3.63, 'transverse_z': -.26})
         result = await r.ok('psc_make_mct', **reviewed)
         x = text(result['path'])
+        t('explicit span defaults to reviewed geometry', result['load_profile'] == 'reviewed'
+          and len(C.table(C.read(x))['node']) == 151)
         errors, _, data = C.check(x)
         t('reviewed PSC readback', not errors, errors)
         t('braking resultant', abs(data['tot']['Braking'] - 196.2) < 1e-5)

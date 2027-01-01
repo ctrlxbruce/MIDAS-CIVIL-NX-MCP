@@ -1,9 +1,26 @@
 # PSC deck loads and combinations
 
-Use the **reviewed** profile in `psc_make_mct` for a new comparison MCT.
+The default **auto** profile in `psc_make_mct` selects reviewed geometry and
+loads for explicit spans from 12 to 50 m in the standard PSC deck generator.
+Workbook, option and optimised routes keep the reference workflow.
 The tool writes a file only. Import into an empty comparison model after
 reviewing site data. Existing models and combinations are never migrated.
-The default **reference** mode retains the legacy template for reproducibility.
+Select **reference** explicitly to reproduce the legacy load layout.
+
+## Span-dependent geometry
+
+The reviewed deck excludes four unused template nodes. Each transverse
+strip must form a continuous chain through the girder nodes. It has positive
+elastic stiffness and zero weight and mass. Bearing links, strip widths,
+diaphragm locations and tendon clearances are checked on MCT readback.
+Short spans search additional depths when no depth was prescribed. The
+search rejects nonpositive web heights. Lane impact readback follows the
+engine's existing vehicle-specific rule, including its 45 m curve limit.
+Verify impact and geometry independently before use for design.
+
+Run `.venv\Scripts\python.exe tests\psc_spans.py` from MIDAS MCP Server for
+the 39 whole-metre spans with default width and girder count. To sample
+other lengths, append spans in metres, for example `12.25 30.5 49.5`.
 
 ## Example tool arguments
 

@@ -44,7 +44,19 @@ class Blocks:
 # ------------------------------------------------------------------ geometry
 def strips(S):
     """lines of the slab strips between the end strips, mm: from 2000 to S - 2000 with an odd number of equal spaces nearest to 2000 mm, so that the middle diaphragm stands between two strips as in the reference"""
-    L = S-4000.0; m = min((k for k in range(3, 61, 2)), key=lambda k: (abs(L/k-2000), k)); w = L/m; a = [2000.0+round(w*k) for k in range((m+1)//2)]; return a+[S-x for x in reversed(a)], w
+    L = S - 4000.
+    # Odd panels keep the centre diaphragm between strips. Avoid short
+    # sliver elements where an end strip would coincide with a bearing.
+    def compatible(count):
+        width = L / count
+        end_x = round(2000 - width/2 + 525) / 2
+        return (end_x > 525 and abs(end_x-900) > 60 and
+                2000 + round(width) > 3225 + 200)
+    m = min((k for k in range(3, 61, 2) if compatible(k)),
+            key=lambda k: (abs(L/k-2000), k))
+    w = L/m
+    a = [2000. + round(w*k) for k in range((m+1)//2)]
+    return a + [S-x for x in reversed(a)], w
 def end_strip(ln, w):
     """(line, width) of the end strip: from the girder end (525 mm) to the first 2 m strip, its line in its own middle. So the deck stops at the girder end, without an offset; in the reference file it runs 900 mm past the girder"""
     x = round(ln[0]-w/2+525)/2; return x, 2*(x-525)
@@ -94,10 +106,16 @@ def choose_wide(P, judge, D=None, ns=None):
     4 cables as in the reference (3 below 24 m, more only where 4 are not enough), all stressed before the slab; the fewest strands that pass every check of the engine
     with the weights of the reference; wider flanges and M55 before a deeper girder"""
     S = P['Lee']; L = S-2*P['off']; D0 = round(math.ceil(S*.052/.02-1e-6)*.02, 2); n = 1 if D else max(1, int((S/18-D0)/.02+1e-6)+2)
+    # Search beyond the span-based estimate on short decks. A prescribed
+    # depth must never be increased behind the caller's back.
+    if D is None:
+        n = max(n, 1 + round((.90 - D0)/.02))
     for d in [D] if D else [round(D0+.02*i, 2) for i in range(n)]:
         for fck in (50., 55.):
             for bt, bb, tb in WIDE:
                 if d/bt > 3.5 or L/bt > 70/(d/bt)**(1/3): continue
+                if d <= .15 + HTF + (bb-.30)/2 + tb + 1e-9:
+                    continue
                 s = dict(D=d, bt=bt, bb=bb, tb=tb, bw=.30, tf=.15, hb=round((bb-.30)/2, 3), fck=fck); DF = sharing(P, s)
                 for nc in (3, 4, 5) if S < 24 else (4, 5, 6, 7):
                     for k in [int(ns)] if ns else range(7, 20):
@@ -125,7 +143,7 @@ def build(P, s, cab, q, pts, tor, NL=None, flush=True):
     R = {'flush': flush}; n = int(P['n']); S = P['Lee']*1000; B = P['B']*1000; Sg = B/n; D = s['D']*1000; ts = P['ts']*1000; he, hm = min(s['bt'], s['bb'])*500-1, s['bw']*500; nc = cab['n1']+cab['n2']
     R['same'] = abs(S-30000) < 1e-6 and abs(B-8400) < 1e-6 and n == 3 and nc == 4 and cab['ns'] == 12 and all(abs(s[k]-REF[k]) < 1e-9 for k in ('D', 'bt', 'bb', 'bw', 'tf', 'hb', 'tb', 'fck')) and abs(P['ts']-.22) < 1e-9
     if Sg/2 < 600: raise SystemExit('the overhang beside the outer girder must be at least 600 mm for the crash barrier line')
-    ln, w = strips(S); k1 = min(range(1, (len(ln)-1)//2), key=lambda k: abs(ln[k]/S-8/30)); z1 = ln[k1]                     # z1: end of the zone with section 1
+    ln, w = strips(S); k1 = min(range(1, max(2, (len(ln)-1)//2)), key=lambda k: abs(ln[k]/S-8/30)); z1 = ln[k1]                     # z1: end of the zone with section 1
     xe, we = end_strip(ln, w) if R['flush'] else (525., None); ex = [xe]+ln+[S-xe]; gx = sorted({525., 900., 1725., 3225., S/2, S-3225, S-1725, S-900, S-525}|set(ex)); Y = [Sg*g for g in range(n)]; lo, hi = -Sg/2, Y[-1]+Sg/2; ys = [lo, lo+450]+Y+[hi-450, hi]
     zt = ts+130; zb = zt-ts-(D-200); node = {}; at = {}
     def add(x, y, z): node[len(node)+1] = (x, y, z); return len(node)
@@ -306,8 +324,8 @@ def group(name, nodes, els):
 def header(R):
     P, s, st, K = R['P'], R['s'], R['st'], R['load']; a = ';  '
     return [a+'PSC I-girder deck, span %g m joint to joint, %g m wide, %d girders; written by ref_mct.py with the 30 m reference model as template' % (P['Lee'], P['B'], R['n']),
-        a+'Girder M%d, depth %.0f mm, top flange %.0f, bottom flange %.0f, web %.0f (end block %.0f); %d cables of %d strands' % (R['fck'], R['D'], s['bt']*1000, s['bb']*1000, s['bw']*1000, 2*R['he'], R['nc'], R['ns']),
-        a+'Deck flush with the girder ends. Same as the reference: commands, groups, load cases, load layout, construction stages, combinations, temperature, seismic, PSC design code.',
+        a+'Deck flush with girder ends. See load blocks for applied eccentricities, project inputs and combinations.',
+        a+'Span-dependent geometry, cables, bars, vehicle impact, braking, thermal profiles and creep sizes.',
         a+'Changed with the span: nodes, strips, girder section, cables, bars, impact 4.5/(6+L), braking 20 %, seismic live load mass, wind (values of the reference x exposed height), gradient heights, creep sizes.',
         a+'Stirrups 2 legs: end %d at %d, taper %d at %d, zone 1 %d at %d, middle %d at %d mm; joint steel %d / %d / %d mm2/m.' % (*(st[k][v] for k in KIND for v in 'dp'), max(st['end']['js'], st['taper']['js']), st['zone1']['js'], st['zone2']['js'])]
 def write(R, project=None):
@@ -315,7 +333,11 @@ def write(R, project=None):
     T = Blocks(); P, s, n, S, D, ts, Sg = (R[k] for k in ('P', 's', 'n', 'S', 'D', 'ts', 'Sg')); ids, line, K, st = R['ids'], R['line'], R['load'], R['st']; gel = [e for g in line for e in g]; same = R['same']; N_ = lambda v: f(round(v, 3))
     if project: T.put('*PROJINFO', ['   PROJECT='+project])
     if not same: h = T.b[0][1]; i = next(i for i, l in enumerate(h) if 'Date' in l); h[i:i+1] = header(R)
-    T.put('*NODE', ['%6d, %s, %s, %s' % (i, *map(f, p)) for i, p in R['node'].items()]); T.put('*ELEMENT', ['%6d, BEAM  , %4d, %5d, %5d, %5d,     0,     0' % (i, *e) for i, e in R['el'].items()])
+    # The template keeps four unconnected points for legacy replay.
+    nodes = R['node']
+    if R.get('reviewed'):
+        nodes = {i: pt for i, pt in nodes.items() if i not in R['stray']}
+    T.put('*NODE', ['%6d, %s, %s, %s' % (i, *map(f, p)) for i, p in nodes.items()]); T.put('*ELEMENT', ['%6d, BEAM  , %4d, %5d, %5d, %5d,     0,     0' % (i, *e) for i, e in R['el'].items()])
     # groups, as in the reference: with the 1725 mm nodes of the girders in "CS-3. Cross beam", with the 3225 mm nodes and without the bearing nodes in "CR beam. moving"
     at, ex, gl = R['at'], R['ex'], range(2, 2+n); sn = [at[j, x] for j in range(len(R['ys'])) for x in ex]; bear = list(R['bot'].values())+list(R['top'].values()); gn = [at[j, x] for j in gl for x in R['gx']]
     T.put('*GROUP', group('CS-1.Superstructure', bear+gn, gel)+group('CS-3. Cross beam', bear+sn+[at[j, 1725.] for j in gl], R['strip'])+group('CS-2. Diapgharm', [at[j, x] for j in gl for x in (900., S/2, S-900)], R['dia'])+group('CR beam. moving', sn+[at[j, 3225.] for j in gl], R['strip']))
