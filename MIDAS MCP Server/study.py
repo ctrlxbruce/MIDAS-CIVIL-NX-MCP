@@ -82,7 +82,7 @@ def analyse(o, mark=False):
     if not q['results_found']: raise MidasError(q['WARNING'])
     C = [r.get('NAME')+'(ST)' for r in midas.table('STLD').values() if r.get('TYPE') not in ('CS', 'TCS')]; L = checks.loads(checks.Model()); C = [c for c in C if c[:-4] in L]
     if C:
-        b = checks.balance(checks.Model(), results.reactions(midas, C[:40]), L); bad = [x['case'] for x in b if x['result'] == 'NOT IN BALANCE']
+        b = checks.balance(checks.Model(), results.reactions(midas, C[:40]), L); bad = ['%s (applied %s, reactions %s, differences %s %% and moment %s %%)' % (x['case'], x['applied_FX_FY_FZ'], x['reactions_FX_FY_FZ'], x['difference_percent'], x['moment_difference_percent']) for x in b if x['result'] == 'NOT IN BALANCE']
         if bad: raise MidasError('Loads and reactions are not in balance: '+', '.join(bad))
         o['balance_checked'] = len(b)
 def build(recipe, file):

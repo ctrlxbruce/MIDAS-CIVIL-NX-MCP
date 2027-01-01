@@ -64,6 +64,9 @@ class Frame:
                     assert x['ECCEN_TYPE'] == 1 and not x['USE_J_END'] and M.E[i]['TYPE'] == 'BEAM', x; u = np.eye(3)[checks.AX[x['ECCEN_DIR']]] if x['ECCEN_DIR'] in checks.AX else R[checks.LX[x['ECCEN_DIR']]]; m = R@np.cross(x['I_END']*u, v*x['P'][0])          # force beside the axis = force + even moment
                 else: m = R@v*x['P'][0]
                 f = np.array([0, -m[2], m[1], m[0]*L/2, 0, 0, 0, m[2], -m[1], m[0]*L/2, 0, 0]); F[q] += T.T@f; fix[i] -= f
+        for i, x in M.items('BTMP'):                                                                    # free bending and lengthening of an outline section, held by the ends of the beam
+            if x['LCNAME'] == case and not x['bPSC'] and x['REF'] == 'Top':
+                import loads; k, T, q, L, R = self.el[i]; s = M['SECT'][str(M.E[i]['SECT'])]['SECT_BEFORE']['SECT_I']; P = [(1, [(float(p['X']), float(p['Y'])) for p in s['OUTER_POLYGON'][0]['VERTEX']])]; c = loads.curvature(P, x['vSECTTMP'], 1.2e-5); free = np.zeros(12); free[4], free[10] = c*L/2*-1, c*L/2; f = k@free; F[q] += T.T@f; fix[i] -= f
         A = checks.areas(M); den = {k: r['PARAM'][0].get('DEN', 25) for k, r in M['MATL'].items()}
         for r in M['BODF'].values():
             if r['LCNAME'] == case:

@@ -258,12 +258,20 @@ def thick(p, t, name=None): n = name or 'T%g' % round(t*1000); return same(p, 'T
 # ------------------------------------------------------------------ building blocks
 class Build:
     """Nodes and elements with numbers, groups, and a list of what was made"""
-    def __init__(self, p): self.p = p; self.n = p.next('NODE'); self.e = p.next('ELEM'); self.G = {}
+    def __init__(self, p): self.p = p; self.n = p.next('NODE'); self.e = p.next('ELEM'); self.G = {}; self.tie = []
     def node(self, P): i = self.n; self.p.add('NODE', xyz(P), i); self.n += 1; return i
     def line(self, a, b, m, s, group, angle=0): i = self.e; self.p.add('ELEM', {'TYPE': 'BEAM', 'MATL': m, 'SECT': s, 'NODE': [a, b], 'ANGLE': round(angle, 6)}, i); self.e += 1; self.put(group, [a, b], [i]); return i
     def plate(self, n, m, t, group): i = self.e; self.p.add('ELEM', {'TYPE': 'PLATE', 'MATL': m, 'SECT': t, 'NODE': n, 'ANGLE': 0, 'STYPE': 1}, i); self.e += 1; self.put(group, n, [i]); return i
     def put(self, g, N=(), E=()): x = self.G.setdefault(g, (set(), set())); x[0].update(N); x[1].update(E)
     def done(self):
+        T = {}                                                               # the nodes below a bearing go into the groups of the beam above: a construction stage has a support only when its node is active too
+        for low, top in self.tie: T.setdefault(top, []).append(low)
+        def below(n): return [x for a in T.get(n, ()) for x in (a, *below(a))]
+        for N, E in self.G.values():
+            if E: N.update([x for n in list(N) for x in below(n)])
+        for k, r in list(self.p.have('GRUP').items()) if T else ():
+            N = set(map(int, r.get('N_LIST') or [])); more = {x for n in N for x in below(n)}-N
+            if more and r.get('E_LIST'): self.p.change('GRUP', k, dict(r, N_LIST=sorted(N | more)))
         for g, (N, E) in self.G.items():
             if any(q.get('NAME') == g for q in self.p.now('GRUP').values()): raise MidasError('Structure group "%s" is in the model already. Give another name.' % g)
             self.p.add('GRUP', {'NAME': g, 'P_TYPE': 0, 'N_LIST': sorted(N), 'E_LIST': sorted(E)})
@@ -288,8 +296,8 @@ def rubber(b):
     rot = lambda a, w: G*a**5*w/(n*b.layer**3*float(np.interp(max(w/a, .5), *zip(*KS)))); return {'vertical': Ec*A/b.rubber_thickness, 'shear': G*A/b.rubber_thickness, 'turn_about_cross_axis': rot(a, w), 'turn_about_long_axis': rot(w, a), 'twist': G*a*w*(a*a+w*w)/12/b.rubber_thickness, 'shape_factor': S}
 def bearing(p, B, top, P, b, role, heading, group='Bearings'):
     """One bearing under node top. role: fixed, long (moves along), cross (moves across), free"""
-    if b.kind == 'simple': support(p, top, {'fixed': '1110000', 'long': '0110000', 'cross': '1010000', 'free': '0010000'}[role]); return None
-    low = B.node((P[0], P[1], P[2]-b.height)); p.group('BNGR', group); support(p, low, '1111110'); B.put('Bearings', [low, top])
+    if b.kind == 'simple': support(p, top, {'fixed': '1110000', 'long': '0110000', 'cross': '1010000', 'free': '0010000'}[role], group); return None
+    low = B.node((P[0], P[1], P[2]-b.height)); p.group('BNGR', group); support(p, low, '1111110', group); B.put('Bearings', [low, top]); B.tie.append((low, top))
     if b.kind == 'elastomeric': k = rubber(b); s = [k['vertical'], k['shear'], k['shear'], k['twist'], k['turn_about_cross_axis'], k['turn_about_long_axis']]; p.info['rubber_bearing_kN_m'] = {a: round(v, 3) for a, v in k.items()}
     else: k = b.vertical; s = [k, k if role in ('fixed', 'long') else 0, k if role in ('fixed', 'cross') else 0, 0, 0, 0]
     i = p.next('ELNK'); p.add('ELNK', {'NODE': [low, top], 'LINK': 'GEN', 'ANGLE': round(heading, 6), 'R_S': [False]*6, 'SDR': [round(x, 4) for x in s], 'bSHEAR': False, 'DR': [.5, .5], 'BNGR_NAME': group}, i); return low

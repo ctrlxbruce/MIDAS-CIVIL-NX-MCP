@@ -74,6 +74,10 @@ def make():
                 if ' ' in body['Argument'].get('RESULT_GRAPHIC', {}).get('CURRENT_MODE', ''): return self.send(400, {'error': {'message': 'unknown mode'}})
                 from PIL import Image
                 Image.new('RGB', (160, 90), 'white').save(body['Argument']['EXPORT_PATH']); return self.send(200, {'message': 'complete'})
+            if p == '/doc/ANAL' and not getattr(S, 'lenient', False):          # stops of the real program, 01-01-2027
+                import checks; D = lambda t: S.db.get(t) or {}; V = {k for k, r in D('SECT').items() if (r.get('SECT_BEFORE') or {}).get('SHAPE') == 'VALU'}
+                if D('STAG') and checks.stage_supports(D)[0]: return self.send(400, {'error': {'message': '[Error] Boundary Condition has not been defined'}})
+                if any(x.get('bPSC') and str(D('ELEM').get(e, {}).get('SECT')) in V for e, r in D('BTMP').items() for x in r['ITEMS']): return self.send(200, {'message': 'MIDAS CIVIL NX Analysis failed'})
             if p == '/doc/ANAL': time.sleep(S.slow); return self.send(200, {'message': 'complete'})
             if p == '/post/TABLE' and body['Argument']['TABLE_TYPE'] == 'EIGENVALUEMODE' and not body['Argument'].get('COMPONENTS'): return self.send(200, {'error': {'message': 'Unknown Error'}})
             if p == '/post/TABLE' and S.none: return self.send(200, {'message': 'no result'})

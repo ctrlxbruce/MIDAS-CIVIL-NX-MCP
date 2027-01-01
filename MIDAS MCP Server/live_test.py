@@ -60,7 +60,7 @@ def scenarios():
     return {
      'frequency': [('midas_bridge_generator', {'bridge_input': {'version': '1.0', 'name': 'B', 'kind': 'beam', 'spans': [20], 'divisions': 10, 'continuous': True, 'bearings': POT, 'section': R, 'material': M45}}), ('midas_eigenvalue', {'modes': 10, 'mass_cases': {'B Self weight': 1}}), 'analyse', ('midas_analysis_results', {'kind': 'eigenvalue', 'check_case': 'B Self weight'})],
      'loads': [('midas_bridge_generator', {'bridge_input': grid()}), ('midas_superimposed_load', {'girder_groups': G3, 'wearing_coat': [{'name': 'Wearing coat', 'from_offset': 3.75, 'to_offset': -3.75, 'thickness': .065, 'unit_weight': 22}], 'other': [{'name': 'Crash barrier', 'from_offset': 4.2, 'to_offset': 3.75, 'line': 7.5}, {'name': 'Crash barrier', 'from_offset': -3.75, 'to_offset': -4.2, 'line': 7.5}]}), 'analyse', ('midas_braking_load', {'girder_groups': G3, 'carriageway': 7.5, 'road_height': .9}), 'analyse', ('midas_wind_load', {'wind': {'girder_groups': G3, 'basic_speed': 39, 'terrain': 'TC2', 'height': 12, 'hills': False, 'kind': 'beams_or_boxes', 'deck_width': 8.4, 'exposed_depth': 3.1, 'depth': 2.0, 'clear_gap': 1.3, 'centroid_height': .5, 'road_height': .9, 'with_live_load': True, 'bridge_span': 24}}), 'analyse', ('midas_seismic_load', {'seismic': {'zone': 'V', 'importance': 1.2, 'soil': 'medium', 'damping': 5, 'method': 'static_coefficient', 'mass_cases': W}}), 'analyse', ('midas_irc_combinations', {'confirm': True}), 'analyse', 'names'],
-     'temperature': [('midas_bridge_generator', {'bridge_input': grid()}), ('midas_temperature_load', {'uniform': {'max_shade': 45, 'min_shade': 5, 'metal': False}}), 'analyse', ('midas_temperature_load', {'gradient_groups': G3}), 'analyse'],
+     'temperature': [('midas_bridge_generator', {'bridge_input': grid()}), ('midas_temperature_load', {'uniform': {'max_shade': 45, 'min_shade': 5, 'metal': False}}), 'analyse', ('midas_temperature_load', {'gradient_groups': G3}), 'analyse', 'uplift'],
      'moving load': [('midas_bridge_generator', {'bridge_input': grid()}), ('midas_moving_load', {'traffic': {'girder_groups': G3, 'left_kerb': 3.75, 'right_kerb': -3.75, 'impact_span': 24, 'steel': False, 'cross_beam_group': 'B1 Strips'}}), 'analyse', 'names', ('midas_analysis_results', {'kind': 'moving_load'})],
      'stages': [('midas_bridge_generator', {'bridge_input': {'version': '1.0', 'name': 'B1', 'kind': 'beam', 'spans': [20], 'divisions': 10, 'continuous': True, 'bearings': POT, 'section': dict(R, depth=1.4), 'material': M45}}), ('midas_time_dependent', {'materials': [{'material': 'M45', 'grade': 45, 'humidity': 60, 'notional_size': .3, 'shrinkage_start': 3, 'cement': 'normal'}]}),
       ('midas_tendon_generator', {'property': {'name': '12T15', 'material': {'kind': 'strand', 'grade': '1860'}, 'strands': 12, 'strand_area': 140, 'duct': 90, 'strength': 1860, 'proof': 1670, 'friction': .17, 'wobble': .002, 'slip': 6, 'low_relaxation': True}, 'parabolas': [{'name': 'B1-C1', 'group': 'B1 Deck', 'end_z': 0, 'middle_z': -.5, 'stressed_at': 'both', 'stress': 1395}]}),
@@ -85,6 +85,7 @@ def probe():
             n = '%d %s' % (i, x if isinstance(x, str) else x[0]+(' '+x[1]['kind'] if 'kind' in x[1] else ''))
             try:
                 if x == 'analyse': r = {}; study.analyse(r, True); v = dict(r, state='analysed')
+                elif x == 'uplift': v = uplift()
                 elif x == 'names': v = {'state': 'see "names of load cases, %s"' % name}; names(', '+name)
                 else:
                     f, a = study.typed(*x); v = json.loads(f(**a))
@@ -97,19 +98,30 @@ def probe():
                         if bad: v.update(differences=bad, model_has={t: dict(list(s.midas.table(safety.CASE.get(t.split()[0], t.split()[0])).items())[:2]) for t in bad})
             except MidasUnknownState as e: o[n] = 'ERROR (state unknown, stopped) '+str(e); save(); print('  %-44s %s' % (n, o[n][:300]), flush=True); return A
             except (MidasError, ToolError, ValueError, KeyError, TypeError, IndexError, StopIteration) as e: v = 'ERROR '+str(e)
-            if isinstance(v, str) and x == 'analyse' and name == 'temperature' and i == len(S) and 'nalysis failed' in v: o[n] = v; save(); why(o)
+            if isinstance(v, str) and x == 'analyse' and name == 'temperature' and i > 3 and 'nalysis failed' in v: o[n] = v; save(); why(o)
             o[n] = v; save(); print('  %-44s %s' % (n, v[:300] if isinstance(v, str) else v.get('state') if v.get('state') != 'DIFFERENT' else 'DIFFERENT %s' % str(v['differences'])[:300]), flush=True)
     return A
+def uplift():
+    """Does the gradient bend the simple span as the hand formula says: curvature x L2 / 8, up for heating?"""
+    import checks, loads, results
+    M = checks.Model(s.midas); g = next(r for r in M['GRUP'].values() if r['NAME'] == 'B1 G1'); e = str(g['E_LIST'][0]); q = M['SECT'][str(M.E[int(e)]['SECT'])]['SECT_BEFORE']['SECT_I']; a = M['MATL'][str(M.E[int(e)]['MATL'])]['PARAM'][0].get('THERMAL') or 1.2e-5
+    R = [(w, [(float(p['X']), float(p['Y'])) for p in P['VERTEX']]) for w, k in ((1, 'OUTER_POLYGON'), (-1, 'INNER_POLYGON')) for P in q.get(k) or []]; N = sorted({n for i in g['E_LIST'] for n in M.nodes(M.E[int(i)])}, key=lambda n: M.X[n][0]); L = M.X[N[-1]][0]-M.X[N[0]][0]; mid = min(N, key=lambda n: abs(M.X[n][0]-M.X[N[0]][0]-L/2)); o = {}
+    for x in M['BTMP'][e]['ITEMS']:
+        H, D = results.table(s.midas, 'DISPLACEMENTG', [x['LCNAME']+'(ST)']); U = {int(results.num(r['Node'])): results.num(r['DZ']) for r in results.named(H, D, ['Node', 'DZ']) if results.num(r['Node']) is not None}
+        o[x['LCNAME']] = {'hand_mm': round(float(loads.curvature(R, x['vSECTTMP'], a)*L*L/8*1000), 3), 'midas_mm': round((U[mid]-(U[N[0]]+U[N[-1]])/2)*1000, 3)}
+    return {'state': 'agrees with the hand formula' if o and all(abs(v['midas_mm']-v['hand_mm']) <= .05*abs(v['hand_mm'])+.01 for v in o.values()) else 'DIFFERENT', 'differences': o}
 def why(o):
     """The gradient stopped MIDAS: which form does it take? Changes only the gradient of the test model."""
     import study, safety; from midas_client import MidasError, MidasUnknownState
     m = s.midas; full = m.table('BTMP'); one = lambda r, f: {'ITEMS': [dict(x, vSECTTMP=f(x['vSECTTMP']), NUM=len(f(x['vSECTTMP']))) for x in r['ITEMS']]}
-    V = [('no gradient', lambda q: []), ('first strip only', lambda q: q[:1]), ('first strip, width from the section', lambda q: [dict(q[0], OPT_B=0, VAL_B=0)]), ('all strips, width from the section', lambda q: [dict(x, OPT_B=0, VAL_B=0) for x in q]), ('without the strips of zero degrees', lambda q: [x for x in q if x['VAL_T1'] or x['VAL_T2']]), ('one element only', None)]
+    V = [('no gradient', lambda q: []), ('PSC form, own widths', lambda q: [dict(x, REF=0, OPT_B=1, OPT_H1=3, OPT_H2=3) for x in q]), ('from the centroid', lambda q: q), ('first strip only', lambda q: q[:1]), ('first strip, width from the section', lambda q: [dict(q[0], REF=0, OPT_B=0, VAL_B=0, OPT_H1=3, OPT_H2=3)]), ('all strips, width from the section', lambda q: [dict(x, REF=0, OPT_B=0, VAL_B=0, OPT_H1=3, OPT_H2=3) for x in q]), ('without the strips of zero degrees', lambda q: [x for x in q if x['VAL_T1'] or x['VAL_T2']]), ('one element only', None)]
     for n, f in V:
         k = 'why: '+n
         try:
             for i in m.table('BTMP'): m.call('DELETE', '/db/BTMP/%s' % i)
             new = dict(list(full.items())[:1]) if f is None else {i: one(r, f) for i, r in full.items() if f([{'VAL_T1': 1, 'VAL_T2': 1}])}
+            for r in new.values():
+                for x in r['ITEMS']: x.update(bPSC='REF' in x['vSECTTMP'][0], REF='Centroid' if n == 'from the centroid' else x['REF'])
             if new: m.call('POST', '/db/BTMP', {'Assign': new}, 600)
             r = {}; study.analyse(r); o[k] = dict(r, state='analysed')
         except MidasUnknownState as e: o[k] = {'state': 'no answer: '+str(e)[:200]}; save(); return
@@ -142,4 +154,4 @@ if __name__ == '__main__':
     except ToolError as e: v = None; log['6 picture'] = 'ERROR '+str(e); save(); print('Picture:', e)
     if v: log['6 picture'] = json.loads(v[0]); save(); print('Picture:', log['6 picture']['pictures'][0]['file'])
     q = bad(A)+([('B', '20 m beam')] if isinstance(log['B generator tools'], str) or log['B generator tools'].get('state') == 'failed' else []); print('\nGENERATORS: '+('all steps as expected' if not q else '%d steps need a look: %s' % (len(q), '; '.join(' / '.join(x) for x in q))))
-    print('\nCompare these totals with the line "Total reactions to compare" above: they should agree within about 1 %%.\nAnswers kept in %s\nReactions in %s' % (F, r['csv']))
+    print('\nCompare these totals with the reactions in the report of the file: they should agree within about 1 %%.\nAnswers kept in %s\nReactions in %s' % (F, r['csv']))

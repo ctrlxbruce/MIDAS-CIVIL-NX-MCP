@@ -480,6 +480,11 @@ def width_at(rings, y):
     for sign, P in rings:
         X = sorted(a[0]+(b[0]-a[0])*(y-a[1])/(b[1]-a[1]) for a, b in zip(P, P[1:]+P[:1]) if (a[1] > y) != (b[1] > y)); o += sign*sum(X[1::2])-sign*sum(X[::2])
     return o
+def curvature(rings, strips_, alpha, n=4000):
+    """Free bending of an outline under temperature strips (records of BTMP, depths from the top), 1/m; above 0 = the middle of a simple span goes up"""
+    top = max(y for s, P in rings if s > 0 for _, y in P); h = top-min(y for s, P in rings if s > 0 for _, y in P); d = (np.arange(n)+.5)*h/n; b = np.array([width_at(rings, top-x) for x in d]); c = (b*d).sum()/b.sum(); m = 0
+    for q in strips_: a, z = q['VAL_H1'], q['VAL_H2']; x = a+(np.arange(200)+.5)*(z-a)/200; m += ((q['VAL_T1']+(q['VAL_T2']-q['VAL_T1'])*(x-a)/(z-a))*(c-x)).sum()*(z-a)/200*q['VAL_B']
+    return alpha*m/(b*(d-c)**2).sum()/(h/n)
 SLOTS = 20                                                                          # places for strips in one record of a Civil NX file
 def banded(st, rings):
     """Strips with their own width: cut where the outline changes, and with a strip of zero degrees between the warm ones. [(depth 1, depth 2, T1, T2, width)]"""
@@ -494,6 +499,13 @@ def banded(st, rings):
         T = lambda d: t+(u-t)*(d-a)/(z-a); o += [(c1, c2, T(c1), T(c2), width_at(rings, top-(c1+c2)/2)) for c1, c2 in q]; last = z
     if len(o) > SLOTS: raise MidasError('The outline of the section needs %d temperature strips; MIDAS has %d. Give width, or use equal linear gradients.' % (len(o), SLOTS))
     return o
+def joined(st):
+    """The strips with one of zero degrees in each gap"""
+    o = []; last = 0
+    for a, z, t, u in st:
+        if a-last > 1e-6: o.append((last, a, 0, 0))
+        o.append((a, z, t, u)); last = z
+    return o
 def girder_and_slab(s):
     """(rings of the slab and the girder below it, depth) of a Composite-I section, or None. The slab width is divided by E girder / E slab; a tapered section gets the mean of its ends"""
     q = checks.outlines(s)
@@ -506,16 +518,18 @@ def gradient(p, groups, depth, steel, width, surfacing=.05, deck=None):
     if any(T[str(e)]['TYPE'] != 'BEAM' for e in E): raise MidasError('The gradient over the depth is for beam elements. For plates use a linear gradient (GTMP) after deciding on an equal linear one.')
     for c, _ in C: p.group('LDGR', c)
     for e in E:
-        k = T[str(e)]['SECT']; s = S[str(k)]; b = s.get('SECT_BEFORE') or {}; v = (b.get('SECT_I') or {}).get('vSIZE') or []; psc = s.get('SECTTYPE') in ('PSC', 'COMPOSITE')
+        k = T[str(e)]['SECT']; s = S[str(k)]; b = s.get('SECT_BEFORE') or {}; v = (b.get('SECT_I') or {}).get('vSIZE') or []; outline = b.get('SHAPE') == 'VALU'; psc = s.get('SECTTYPE') in ('PSC', 'COMPOSITE') and not outline          # MIDAS works the strips out of the section for PSC and composite sections, "except for Value type PSC sections" (manual, Beam Section Temperatures); those take the General form
         if k not in seen:
             cut = girder_and_slab(s); psc = psc or bool(cut); h = depth or (cut[1] if cut else v[0] if s.get('SECTTYPE') in ('PSC', 'DBUSER') and v else None)
             if h is None: raise MidasError('Section %s: the depth is not known. Give depth.' % s.get('SECT_NAME'))
             if b.get('SHAPE') == 'SB' and not width: B = v[1]
             elif width: B = width
-            elif psc: B = 0
+            elif psc or outline: B = 0
             else: raise MidasError('Section %s is not a PSC, composite or rectangular one. MIDAS needs one width for the strips: give width, or work out equal linear gradients.' % s.get('SECT_NAME'))
-            I = b.get('SECT_I') or {}; rings = [(s_, [(float(v_['X']), float(v_['Y'])) for v_ in q['VERTEX']]) for s_, key in ((1, 'OUTER_POLYGON'), (-1, 'INNER_POLYGON')) for q in I.get(key) or []] if psc and b.get('SHAPE') == 'VALU' else cut[0] if cut else []; st = strips(h, steel, surfacing, deck); own = None
-            if rings and not width and abs(max(y for _, P in rings for _, y in P)-min(y for _, P in rings for _, y in P)-h) < 1e-4: own = [banded(x, rings) for x in st]          # "width from the section" on an outline section stopped MIDAS on 30-12-2026
+            I = b.get('SECT_I') or {}; rings = [(s_, [(float(v_['X']), float(v_['Y'])) for v_ in q['VERTEX']]) for s_, key in ((1, 'OUTER_POLYGON'), (-1, 'INNER_POLYGON')) for q in I.get(key) or []] if outline else []; st = strips(h, steel, surfacing, deck); own = None
+            if rings and not width and abs(max(y for _, P in rings for _, y in P)-min(y for _, P in rings for _, y in P)-h) < 1e-4: own = [banded(x, rings) for x in st]
+            if outline and not (own or B): raise MidasError('Section %s is given by its outline, and its width could not be read at every depth (is depth the height of the outline?). Give width.' % s.get('SECT_NAME'))
+            if psc and not B: st = [joined(x) for x in st]                   # width from the section, strips without a gap: as in the files that ran
             seen[k] = st, B, psc, h, own
         (st, B, psc, h, own) = seen[k]
         for c, i in C:

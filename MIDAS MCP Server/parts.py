@@ -170,7 +170,7 @@ def stages(p, L, final, creep, tendon_loss=True, composite=(), dead_types=()):
     act, sup, lod = set(), set(), set()
     for old in p.have('STAG').values(): act |= {a['GRUP_NAME'] for a in old.get('ACT_ELEM') or []}; act -= {a['GRUP_NAME'] for a in old.get('DACT_ELEM') or []}
     for s in L:
-        R = {'NAME': s.name, 'DURATION': s.days, 'bSV_RSLT': True, 'bSV_STEP': bool(s.extra_steps), 'bLOAD_STEP': False, 'INCRE_STEP': 5, 'ADD_STEP': s.extra_steps}; lo = [x if isinstance(x, Step) else Step(group=x) for x in s.loads]
+        R = {'NAME': s.name, 'DURATION': s.days, 'bSV_RSLT': True, 'bSV_STEP': bool(s.extra_steps), 'bLOAD_STEP': False, 'ADD_STEP': s.extra_steps}; lo = [x if isinstance(x, Step) else Step(group=x) for x in s.loads]
         for what, want, there in (('structure', list(s.elements)+s.remove_elements, E), ('boundary', s.supports+s.remove_supports, B), ('load', [x.group for x in lo]+s.remove_loads, G)):
             b = [x for x in want if x not in there]
             if b: raise MidasError('Stage %s: %s group(s) not in the model: %s. Groups: %s' % (s.name, what, ', '.join(b), ', '.join(map(str, there))))
@@ -189,6 +189,9 @@ def stages(p, L, final, creep, tendon_loss=True, composite=(), dead_types=()):
         if lo: R['ACT_LOAD'] = [{'LOAD_NAME': x.group, 'DAY': day(x.day)} for x in lo]
         if s.remove_loads: R['DACT_LOAD'] = [{'LOAD_NAME': g, 'DAY': 'FIRST'} for g in s.remove_loads]
         p.add('STAG', R)
+    import checks; bad, w = checks.stage_supports(p.now)
+    if bad: raise MidasError(' | '.join(bad))
+    p.warn += w
     cases = [(r.get('NAME'), r.get('TYPE') in ('CS', 'TCS')) for _, r in sorted(p.now('STLD').items(), key=lambda x: int(x[0]))]; cs = [n for n, c in cases if c]
     if lod and not cs: p.warn.append('No load case has the type construction stage load (CS). Stage loads belong in their own cases of that type, last in the list, with their own load groups; the same loads stay as static cases (D, DC, DW, PS) for the combinations.')
     if cs and [c for _, c in cases] != sorted(c for _, c in cases): p.warn.append('Load cases of the type construction stage load are not last in the list: '+', '.join(cs))

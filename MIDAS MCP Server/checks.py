@@ -41,6 +41,22 @@ class Joined:
 def some(L, n=8): L = list(L); return ', '.join(map(str, L[:n]))+(' and %d more' % (len(L)-n) if len(L) > n else '')
 def flags(s, n=6): s = str(s or ''); return [c == '1' for c in s[:n].ljust(n, '0')]
 
+def stage_supports(now):
+    """Construction stages: are the supports active, with their nodes? Civil NX stops with "Boundary Condition has not been defined" when a stage has beams but no support (real program, 01-01-2027). now(table) -> records. Returns errors, warnings"""
+    E = now('ELEM'); G = {r.get('NAME'): (set(map(int, r.get('N_LIST') or [])) | {int(n) for e in r.get('E_LIST') or [] for n in (E.get(str(e)) or {}).get('NODE') or [] if n}, bool(r.get('E_LIST'))) for r in now('GRUP').values()}; S = []
+    for t in ('CONS', 'NSPR', 'GSPR', 'HSPT'):
+        for k, r in now(t).items(): S += [(int(k), x.get('GROUP_NAME') or '') for x in r.get('ITEMS') or [r] if t != 'CONS' or any(flags(x.get('CONSTRAINT')))]
+    if not S or any(now(t) for t in ('ESSF', 'PSSF')) or any(not g for _, g in S): return [], []          # springs under surfaces, or supports without a group: not judged here
+    act, on, w = set(), set(), []
+    for _, r in sorted(now('STAG').items(), key=lambda x: int(x[0])):
+        act = (act | {a.get('GRUP_NAME') for a in r.get('ACT_ELEM') or []})-{a.get('GRUP_NAME') for a in r.get('DACT_ELEM') or []}; on = (on | {a.get('BNGR_NAME') for a in r.get('ACT_BNGR') or []})-{a.get('BNGR_NAME') if isinstance(a, dict) else a for a in r.get('DACT_BNGR') or []}
+        if not any(G.get(g, (0, False))[1] for g in act): continue
+        N = {n for g in act for n in G.get(g, ((), 0))[0]}; mine = {n for n, g in S if g in on}
+        if not mine: return ['Stage %s: no support is active. The supports are in the boundary group(s) %s; activate them in this stage (active now: %s).' % (r.get('NAME'), ', '.join(sorted({g for _, g in S})), ', '.join(sorted(map(str, on))) or 'none')], w
+        if not mine & N: return ['Stage %s: the support nodes %s are in no active structure group, so MIDAS leaves the supports out. Put these nodes into the structure group of the beams they carry.' % (r.get('NAME'), some(sorted(mine)))], w
+        if mine-N and not w: w.append('Stage %s: support nodes that are in no active structure group yet: %s' % (r.get('NAME'), some(sorted(mine-N))))
+    return [], w
+
 def restraint(M):
     """Rigid body check: every connected part is one stiff body, held by supports, springs and elastic links. Returns [text of each free movement], parts"""
     U = Joined(); note = []
@@ -256,6 +272,7 @@ def preflight(M):
                 on[w].discard(g)
         if not (r.get('DURATION') or 0) >= 0: err.append('Stage %s has a negative duration' % n)
     if M['STAG']:
+        q = stage_supports(lambda t: M[t]); err += q[0]; warn += q[1]
         if set(E)-seen: err.append('Elements that no stage builds: '+some(sorted(set(E)-seen)))
         q = {x.get('GROUP_NAME') or '' for _, x in M.items('CONS')}-on['b']-{''}
         if q: warn.append('Support groups that no stage uses at the end: '+some(q))
@@ -345,7 +362,7 @@ def outlines(s):
         A, B = x.get('vSIZE_PSC_A'), x.get('vSIZE_PSC_B')
         if not A or not B or A[3] or A[4] or A[7] or A[8]: return None
         z = [0, A[1], A[1]+A[2], A[1]+A[2]+A[5], A[1]+A[2]+A[5]+A[6], A[1]+A[2]+A[5]+A[6]+A[9]]; P = [(-B[1], 0), (-B[1], -z[1]), (-B[0], -z[2]), (-B[0], -z[3]), (-B[4], -z[4]), (-B[4], -z[5])]; o.append(P+[(-y, v) for y, v in reversed(P)])
-    return o, (s.get('SECT_AFTER') or {}).get('SLAB') or [0, 0, 0]
+    return o, ((s.get('SECT_AFTER') or {}).get('SLAB') or [0, 0, 0])[:3]          # the program gives back a fourth number (01-01-2027)
 def weighed(s):
     """Area of a composite section that MIDAS weighs: girder + slab / density ratio; ratio 0 leaves the slab out"""
     b = s.get('SECT_BEFORE') or {}; r = float(b.get('MATL_DENS') or 0); v = (b.get('SECT_I') or {}).get('vSIZE') or []; f = lambda P: abs(sum(p[0]*q[1]-q[0]*p[1] for p, q in zip(P, P[1:]+P[:1])))/2

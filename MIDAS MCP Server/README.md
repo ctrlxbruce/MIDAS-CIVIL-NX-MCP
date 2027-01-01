@@ -2,7 +2,7 @@
 
 Lets Claude Code or OpenAI Codex work in Civil NX: make the PSC I-girder model of any span as a copy of the reference model, import it, analyse it and read results.
 
-**State on 01-01-2027: this version is tested with a simulated MIDAS (3937 checks). Its hand calculation tools repeat 208 published examples and formulas, 850 values: [VERIFICATION.md](VERIFICATION.md). On real Civil NX the 10 m and 20 m beams and an imported PSC girder model gave the right results; the grillage, moving load, stage and prestress generators were corrected after that test and are not proven there yet.** Run `LIVE TEST.bat` before you trust it.
+**State on 01-01-2027: this version is tested with a simulated MIDAS (3949 checks). Its hand calculation tools repeat 208 published examples and formulas, 850 values: [VERIFICATION.md](VERIFICATION.md). On real Civil NX the 10 m and 20 m beams and an imported PSC girder model gave the right results; so did the RCC T-beam, box girder, steel truss and moving load generators; the construction stage and temperature gradient generators were corrected after the test of 01-01-2027 and are not proven there yet.** Run `LIVE TEST.bat` before you trust it.
 
 ## How it is built
 
