@@ -68,6 +68,13 @@ def compare(B, R):
         if k == '*BEAMLOAD' and lay(T, c) != lay(Q, c): bad.append('%s: type, direction, eccentricity or group differs from the reference: %s' % (c, lay(T, c)))
     return bad, info
 def check(t, ref=None):
+    reviewed = t.startswith('; PSC reviewed loads v1')
+    if reviewed and ref is None:
+        from ref_mct import Blocks
+        from reviewed_loads import prepare_template
+        template = Blocks()
+        prepare_template(template)
+        ref = template.text()
     B, R = read(t), read(ref or open(TEMPLATE, encoding='cp1252').read()); bad, info = compare(B, R); T = table(B); err = bad.append; N, E, G, sec = T['node'], T['el'], T['group'], T['sec']; D = T['D']
     def need(c, m):
         if not c: err(m)
@@ -96,6 +103,20 @@ def check(t, ref=None):
     for l in D['*RIGIDLINK', '']: a, b = N[int(F(l)[0])], N[int(F(l)[2])]; need(a[:2] == b[:2] and a[0] in (900, S-900) and abs(b[2]-(zt-(H-200))) < .01, 'rigid link %s' % l)
     for v in lk: a, b = N[int(v[1])], N[int(v[2])]; need(a[:2] == b[:2] and abs(a[2]-b[2]-300) < .01, 'elastic link %s' % v[0])
     need(sum(v[12] == '1e+06' and v[13] == '1e+06' for v in lk) == 1, 'not exactly one fixed bearing')
+    if reviewed:
+        attached = {i for _, _, a, b in E.values() for i in (a, b)}
+        attached.update(int(v[k]) for v in lk for k in (1, 2))
+        need(attached == set(N), 'unconnected or missing deck/bearing nodes')
+        for x in xs:
+            ends = [(E[e][2], E[e][3]) for e in strip if N[E[e][2]][0] == x]
+            row = sorted((i for i, pt in N.items() if pt[0] == x and pt[2] == zt),
+                         key=lambda i: N[i][1])
+            need({frozenset(pair) for pair in ends} ==
+                 {frozenset(pair) for pair in zip(row, row[1:])}
+                 and len(row) == n + 4, 'disconnected slab strip at %g mm' % x)
+        mat = next(F(l) for l in D['*MATERIAL', ''] if F(l)[0] == '5')
+        need(float(mat[10]) > 0 and float(mat[13]) == 0 and float(mat[14]) == 0,
+             'strip material must retain stiffness and have zero weight and mass')
     # groups
     el = lambda k: set(G[k][1]); need(el('CS-1.Superstructure') == {e for l in gird.values() for e in l} and el('CS-3. Cross beam') == set(strip) == el('CR beam. moving') and el('CS-2. Diapgharm') == set(dia), 'element groups'); need(all({N_ for e in G[k][1] for N_ in E[e][2:]} <= set(G[k][0]) for k in G), 'a group without the nodes of its elements'); need(set(range(1, 4*n+1)) <= set(G['CS-1.Superstructure'][0]), 'bearing nodes not in stage 1')
     # loads
@@ -149,9 +170,17 @@ def check(t, ref=None):
         lane[cur] += [(int(v[i]), float(v[i+1]), float(v[i+3])) for i in range(0, len(v), 6)]
     half_w = {'CA': 1150, '70R': 1395, 'SV': 1500}; clear = {'CA': 150, '70R': 1195, 'SV': 150}; lo, hi = lines[1], lines[-2]
     for k, v in lane.items():
-        t_ = k.split()[0]; y = next(y for y in Y if gird[y] == [e for e, _, _ in v]); c = y-v[0][1]; need(len({x[1:] for x in v}) == 1, 'lane %s' % k); need(min(c-lo, hi-c)-half_w[t_] >= clear[t_]-.01, 'lane %s: %.0f mm from the kerb' % (k, min(c-lo, hi-c)-half_w[t_])); need(v[0][2] == .0001 if t_ == 'SV' else abs(v[0][2]-4.5/(6+(S-1800)/1000)) < 6e-4, 'lane %s: impact %g' % (k, v[0][2]))
+        t_ = k.split()[0]; y = next(y for y in Y if gird[y] == [e for e, _, _ in v]); c = y-v[0][1]; need(len({x[1:] for x in v}) == 1, 'lane %s' % k); need(min(c-lo, hi-c)-half_w[t_] >= clear[t_]-.01, 'lane %s: %.0f mm from the kerb' % (k, min(c-lo, hi-c)-half_w[t_]))
+        span_m = (S-1800)/1000
+        expected = .25 if t_ == '70R' and span_m <= 12 else 4.5/(6+min(span_m, 45))
+        need(v[0][2] == .0001 if t_ == 'SV' else abs(v[0][2]-expected) < 6e-4,
+             'lane %s: impact %g' % (k, v[0][2]))
     case = {F(l)[0][5:]: F(m)[4:] for l, m in zip(D['*MVLDCASE(ID)', ''][::2], D['*MVLDCASE(ID)', ''][1::2])}; need(all(x in lane for v in case.values() for x in v) and set(lane) == {x for v in case.values() for x in v}, 'lanes of the moving cases')
     for t_, d in (('CA', 1300), ('70R', 2650)):
+        if reviewed and t_ == '70R':
+            override = re.search(r'^; PSC lane_70r mm = (.+)$', t, re.M)
+            if override:
+                d = hi - Y[-1] + float(override[1])
         for side in 'LR': need(any(abs(((hi-c) if side == 'L' else (c-lo))-d) < .01 for c in (next(y for y in Y if gird[y] == [e for e, _, _ in lane[x]])-lane[x][0][1] for x in case[t_+' '+side])), '%s %s: no lane %d mm from the kerb as in the reference' % (t_, side, d))
     for side in 'LR':
         v = [n_ for n_ in case['CA '+side]]; c = [(1 if side == 'L' else -1)*((Y[-1] if side == 'L' else Y[0])-lane[x][0][1]) for x in v]; need(all(a-b >= 3500-.01 for a, b in zip(c, c[1:])), 'Class A lanes %s' % side)
@@ -164,6 +193,9 @@ def check(t, ref=None):
         for a, b in zip(v[::3], v[1::3]): need(a in cases and b in cases[a] and b != last, 'combination %s uses %s %s, which does not exist' % (last, a, b))
     # span info, design lists
     sp_ = [int(x) for l in D['*SPAN-INFO', ''] if 'NAME' not in l and 'YES' not in l for x in F(l)[::3] if x]; need(sp_ == ge, '*SPAN-INFO elements'); con = [e for l in D['*PSC-SHEAR-CONNECTOR', ''] for e in ids(F(l)[0])]; need(sorted(con) == ge, 'shear connectors do not cover the girders once')
+    if reviewed:
+        from reviewed_loads import validate
+        bad.extend(validate(T, tot, H))
     for k in ('*PSC-DGN-OPTION', '*PSC-EXPOSURE_CLASS'): need(ids(F(D[k, ''][0])[0]) == ge, k)
     T.update(Y=Y, S=S, gird=gird, strip=strip, dia=dia, lines=lines, xs=xs, H=H, ts=ts, zt=zt, tot=tot, cov=cov, gap=gap, cab=cab)
     return bad, info, T

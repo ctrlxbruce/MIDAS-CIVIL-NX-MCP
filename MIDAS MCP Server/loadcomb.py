@@ -17,8 +17,22 @@ def only_static(m, C):
     if b: raise MidasError('These load cases have the type construction stage load: %s. They do not go into load combinations. Use the static load case of the same load (type D, DC, DW, PS ...) in its place. Nothing was written.' % ', '.join(b))
 def stage_cases(m, used=()):
     """(load cases of the type construction stage load, those among them without a static case of the same kind in the combinations)"""
-    L = [str(r.get('NAME')) for r in m.table('STLD').values() if r.get('TYPE') in STAGETYPE]
-    return L, [(n, g) for n in L for g in [guess(n, 'USER')[0]] if g not in (None, 'leave_out') and g not in used]
+    staged = [str(r.get('NAME')) for r in m.table('STLD').values() if r.get('TYPE') in STAGETYPE]
+    missing = []
+    for name in staged:
+        group = guess(name, 'USER')[0]
+        if group in (None, 'leave_out'):
+            continue
+        if group not in used:
+            missing.append((name, group))
+        elif group == 'dead' and isinstance(used, dict):
+            # A single Self Weight case cannot cover every staged dead action.
+            for pattern in (r'\b(?:wet\s+conc\w*|slab)\b', r'\b(?:cb|barrier|parapet)\b'):
+                if re.search(pattern, name, re.I) and not any(
+                        re.search(pattern, case, re.I) for case in used[group]):
+                    missing.append((name, group))
+                    break
+    return staged, missing
 def seismic(name, d='', angle=0):
     n = name.lower()
     if re.search(r'vert|[-_ ](v|z)\b', n) or d == 'Z': return 'seismic_v'
